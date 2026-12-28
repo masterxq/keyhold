@@ -176,15 +176,14 @@ def first_pin(bench):
     for x in (p, plain):
         x.lock()
         time.sleep(1)
-        times = []
-        for _ in range(3):  # looking at the screen takes up to a second now and then, so the middle one counts
-            x.enter_pin("9999")
-            begin = time.monotonic()
-            expect(x.lock_screen_says(re.compile("wrong pin|falsche pin", re.I), 8), "a wrong PIN is told")
-            times.append(time.monotonic() - begin)
-            time.sleep(4)
-        told.append(sorted(times)[1])
-    bench.note("wrong PIN told after %.1f s, without keyhold %.1f s" % tuple(told))
+        # looking at the screen takes half a second, as much as the limit: the journal has the moment
+        x.enter_pin("9999")
+        begin = time.time()
+        expect(x.lock_screen_says(re.compile("wrong pin|falsche pin", re.I), 8), "a wrong PIN is told")
+        failed = x.root("journalctl -b --no-pager -o short-unix | grep 'login failed' | tail -1").stdout
+        told.append(float(failed.split()[0]) - begin)
+        time.sleep(4)
+    bench.note("wrong PIN told after %.2f s, without keyhold %.2f s" % tuple(told))
     expect(told[0] < told[1] + 0.5, "a wrong PIN is told as fast as today", told)
     with_keyhold, without = p.unlock(), plain.unlock()
     bench.note("unlock %.2f s, without keyhold %.2f s" % (with_keyhold, without))

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """F8 to F13, F15, F16: applications with keys of their own."""
+import os
 import re
 import subprocess
 import time
@@ -371,21 +372,38 @@ def no_changes(bench):
     p.screenshot("SET-2")
 
 
+def kept_by_the_installer():
+    """KEYHOLD_ACCEPTANCE_INSTALLER: the script of a phone that installs an image. Its list decides, not what this test would like."""
+    script = os.environ.get("KEYHOLD_ACCEPTANCE_INSTALLER")
+    if not script:
+        return ["etc/keyhold", STORE[1:]]
+    with open(script) as file:
+        paths = re.search(r'^ERHALT_PFADE="([^"]*)"', file.read(), re.M)[1].split()
+    # not in a running container
+    return [path for path in paths if path not in ("etc/machine-id", "etc/hostname")]
+
+
 @case("F16-new-image", "A new system image: keys and wallet are still there after the first PIN", ["wallet-new-every-boot"], seconds=90)
 def new_image(bench):
     p = bench.unlocked_phone()
     key = create(p)
     ok(p.start("walletclient libsecret write a value"), "a program stores a value", 15)
     time.sleep(7)
-    # what an update of the image keeps, and the hardware, which is the same; /etc is the one of the image
+    # what an update of the image keeps, and the hardware, which is the same; the accounts are the ones of the image, with the
+    # PIN that somebody typed into the installer
     fresh = bench.phone("new", session=False, set_up=False, uid=p.uid)
-    archive = subprocess.run(["docker", "exec", p.name, "tar", "-C", "/", "-c", STORE[1:], "home/phone", CHIP[1:]], capture_output=True, check=True)
+    login = p.root("grep ^phone: /etc/shadow").stdout
+    kept = [path for path in kept_by_the_installer() if p.root("test -e /" + path, check=False).returncode == 0]
+    archive = subprocess.run(["docker", "exec", p.name, "tar", "-C", "/", "-c", *kept, "home/phone", CHIP[1:]], capture_output=True, check=True)
 
     def put():
-        fresh.root("rm -rf /home/phone")
+        fresh.root("rm -rf /home/phone; echo phone:97531 | chpasswd")
         subprocess.run(["docker", "exec", "-i", fresh.name, "tar", "-C", "/", "-x"], input=archive.stdout, check=True)
     fresh.forget_everything(put)
+    expect(fresh.root("grep ^phone: /etc/shadow").stdout.split(":")[1] == login.split(":")[1], "the code is the emergency login again")
     fresh.start_session()
+    answers = fresh.pam("login", "97531", PIN)
+    expect(answers[0][0] != 0 and answers[1][0] == 0, "the PIN is the one from before, not the one of the installer", answers)
     fresh.unlock()
     r = ok(fresh.start("walletclient libsecret read a"), "the wallet opens on the new image", 10)
     expect(r["value"] == "value", "with its content", r)

@@ -28,6 +28,7 @@ Real parts take their place:
     KEYHOLD_ACCEPTANCE_STANDIN="wallet ui" parts that still are stand-ins (service, wallet, ui); default with packages: none
     KEYHOLD_ACCEPTANCE_IMAGE=NAME          image of the phone; the real screens need one with the patched Plasma (default: keyhold-acceptance:latest)
     KEYHOLD_ACCEPTANCE_INSTALLED=NAME      the same image with these packages in it; spares the disk, cases with an older state still install them
+    KEYHOLD_ACCEPTANCE_INSTALLER=FILE      the script that installs an image on a phone: F16 keeps what its ERHALT_PFADE has
     KEYHOLD_ACCEPTANCE_SIGMO=DIR           folder with the program sigmo, and in lib/ what it needs beyond Debian testing
 
 The package has to be built with `-DBUILD_TESTING=ON -DTEST_POINTS=ON`: the crash cases need the crash points, and

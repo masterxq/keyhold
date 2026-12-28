@@ -10,6 +10,10 @@ this page and a common crypto library anyone can write that tool again. Every wr
 | `<uid>.<seconds>.json` | a copy put aside before something was given up (`Restore`, `StartOver`, replacing a lost key), and the store of a deleted account whose user id went to another one. For the recovery code only: the PIN enrolment is left out |
 | `accounts/<uid>` | empty and visible to everyone: the account is set up, `pam_keyhold` asks keyhold for it |
 
+Something that replaces the system and keeps the user takes over this folder as a whole, `/etc/keyhold`, and what the backend
+remembers; and it has to stop when the copy fails, before the old system is gone. `/etc/shadow` is the one of the new system: from
+the first start of keyholdd on, the recovery code is the login there too, whatever password the new system came with.
+
 ## Contents
 
 Binary values are base64 (`"…"` below). `format` is 1; a program that finds another number must not touch the file.

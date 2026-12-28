@@ -11,6 +11,7 @@ QtObject {
 
     // the code the user saw will never be valid, and he may have it on paper already
     readonly property string invalid: words.i18nd("keyhold", "The code shown before is not valid.")
+    readonly property string askAgain: words.i18nd("keyhold", "The code shown before is not valid. Enter your PIN to get a new one.")
     readonly property string replaced: words.i18nd("keyhold", "The code shown before is not valid. Write this one down instead.")
 
     function error(result: var): string {

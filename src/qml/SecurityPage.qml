@@ -118,7 +118,7 @@ ColumnLayout {
         onReplaced: code => root.code = code
         onInvalid: {
             root.code = "";
-            form.error = Texts.invalid;
+            form.error = Texts.askAgain;
         }
     }
 

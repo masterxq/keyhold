@@ -171,7 +171,7 @@ InitialStartModule {
                 onInvalid: {
                     root.code = "";
                     root.stage = "pin";
-                    root.error = Keyhold.Texts.invalid;
+                    root.error = Keyhold.Texts.askAgain;
                 }
                 introduction: "" // the title says it
             }

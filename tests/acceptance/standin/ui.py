@@ -173,7 +173,7 @@ class Agent(dbus.service.Object):
         view.agents.RegisterAgent(PATH + "/Agent")
         self.session, self.system = session, system
         system.watch_name_owner(NAME, self.service_changed)
-        self.first, self.opened, self.networks = True, None, False
+        self.first, self.opened = True, None
         system.add_signal_receiver(self.look, "StatusChanged", NAME + ".Settings")
         session.add_signal_receiver(lambda on: on or QTimer.singleShot(500, self.look), "ActiveChanged",
                                     "org.freedesktop.ScreenSaver", path="/ScreenSaver")
@@ -194,11 +194,6 @@ class Agent(dbus.service.Object):
         if self.session.call_blocking("org.freedesktop.ScreenSaver", "/ScreenSaver", "org.freedesktop.ScreenSaver",
                                       "GetActive", "", ()):
             return
-        if not self.networks and MISTAKE != "wifi-stays-in-wallet":
-            self.networks = True
-            subprocess.Popen("for u in $(nmcli -g uuid,type connection 2>/dev/null | sed -n 's/:802-11-wireless$//p'); do"
-                             " [ $(nmcli -g 802-11-wireless-security.psk-flags connection show $u | cut -c1) = 1 ] &&"
-                             " /acceptance/clients/wifi-secret move $u; done", shell=True, stdout=subprocess.DEVNULL)
         page = ""
         if not status["set-up"] and status["prepared"] and MISTAKE != "code-never-shown":
             page = "setup"

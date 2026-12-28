@@ -38,7 +38,15 @@ wallet)
 	if grep -q no-activation /etc/keyhold-standin 2>/dev/null; then secrets=; fi
 	for name in $secrets org.kde.secretservicecompat org.freedesktop.impl.portal.desktop.kwallet; do
 		printf '[D-BUS Service]\nName=%s\nExec=/usr/bin/python3 %s/ksecretd.py\n' $name $HERE > /usr/local/share/dbus-1/services/$name.service
-	done ;;
+	done
+	cat > /etc/systemd/user/standin-networks.service <<-X
+	[Unit]
+	After=plasma-plasmashell.service
+	[Service]
+	ExecStart=/usr/bin/python3 $HERE/networks.py
+	X
+	mkdir -p /etc/systemd/user/plasma-core.target.wants
+	ln -sf ../standin-networks.service /etc/systemd/user/plasma-core.target.wants/ ;;
 ui)
 	python3 $HERE/lockscreen.py
 	cat > /etc/systemd/user/standin-prompt.service <<-X

@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+msgid ""
+msgstr ""
+"Project-Id-Version: keyhold\n"
+"Language: de\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#, c-format
+msgid "Too many wrong PINs. Try again in %u seconds, or enter the recovery code."
+msgstr "Zu viele falsche PINs. In %u Sekunden erneut versuchen oder den Wiederherstellungscode eingeben."
+
+#, c-format
+msgid "Too many wrong PINs. Try again in %u minutes, or enter the recovery code."
+msgstr "Zu viele falsche PINs. In %u Minuten erneut versuchen oder den Wiederherstellungscode eingeben."
+
+msgid "The PIN cannot be checked right now. Enter the recovery code."
+msgstr "Die PIN kann gerade nicht geprüft werden. Bitte den Wiederherstellungscode eingeben."
+
+msgid "The PIN of this account is known to keyhold only. Its user can change it, or set a new one with the recovery code."
+msgstr "Die PIN dieses Kontos kennt nur keyhold. Der Nutzer kann sie selbst ändern oder mit dem Wiederherstellungscode eine neue setzen."
+
+msgid "Current PIN: "
+msgstr "Aktuelle PIN: "
+
+#, c-format
+msgid "The PIN needs at least %d characters."
+msgstr "Die PIN braucht mindestens %d Zeichen."
+
+msgid "The PIN cannot be changed right now."
+msgstr "Die PIN kann gerade nicht geändert werden."

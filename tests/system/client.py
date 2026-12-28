@@ -3,7 +3,7 @@
 
 In:   {"id": 1, "call": [interface, method, signature, arguments]}   a {"secret": text} becomes a descriptor, by default
       a pipe, with "via": "memfd" or "socket" another one, with "via": "stuck" one that never ends
-      {"id": 2, "unlock": [uid, pin]}                                to the unlock socket
+      {"id": 2, "unlock": [uid, pin]}                                to the unlock socket; how many answers came back
       {"foreground": false}                                          what the agent answers to Begin
 Out:  {"id": 1, "result": [...]}  descriptors are read and become {"secret": text}
       {"id": 1, "error": name, "message": text}
@@ -110,7 +110,14 @@ def unlock(number, uid, pin):
     with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as connection:
         connection.connect("/run/keyhold/unlock.sock")
         connection.send(message)
-    out(id=number, result=[])
+        connection.settimeout(10)
+        answers = 0
+        try:
+            while connection.recv(256):
+                answers += 1
+        except OSError:
+            pass
+    out(id=number, result=[answers])
 
 
 def handle(line):

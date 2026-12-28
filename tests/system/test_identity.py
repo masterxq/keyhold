@@ -133,6 +133,7 @@ def two_entries_for_one_program(system):
 
 def applications_do_not_see_each_other(system):
     system.unlock()
+    system.set_up("2222", 1001)
     agent = system.agent()
     app = system.client()
     number = app.begin_key("CreateKey")

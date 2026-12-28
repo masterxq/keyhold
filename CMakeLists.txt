@@ -24,10 +24,10 @@ if(TEST_POINTS)
 endif()
 
 # secrets, crypto and messages, shared by all processes
-add_library(keyholdcommon STATIC src/common/secret.cpp src/common/crypto.cpp src/common/code.cpp src/common/wire.cpp
-            src/common/channel.cpp src/common/files.cpp src/common/crashpoint.cpp)
+add_library(keyholdcommon STATIC src/common/secret.cpp src/common/crypto.cpp src/common/code.cpp src/common/codetext.c
+            src/common/wire.cpp src/common/channel.cpp src/common/files.cpp src/common/crashpoint.cpp)
 target_include_directories(keyholdcommon PUBLIC src/common)
-target_link_libraries(keyholdcommon PUBLIC PkgConfig::SODIUM PkgConfig::SYSTEMD)
+target_link_libraries(keyholdcommon PUBLIC PkgConfig::SODIUM PkgConfig::SYSTEMD crypt)
 
 # what a backend is made of
 add_library(keyholdbackend STATIC src/backend/server.cpp src/backend/failures.cpp)
@@ -68,7 +68,8 @@ target_link_libraries(keyholdctl PRIVATE keyholdstore Qt6::DBus)
 install(TARGETS keyholdctl DESTINATION ${CMAKE_INSTALL_BINDIR})
 
 set(PAM_MODULE_DIR "${CMAKE_INSTALL_LIBDIR}/security" CACHE STRING "Where PAM looks for its modules")
-add_library(pam_keyhold MODULE src/pam/pam_keyhold.c)
+add_library(pam_keyhold MODULE src/pam/pam_keyhold.c src/common/codetext.c)
+target_include_directories(pam_keyhold PRIVATE src/common)
 set_target_properties(pam_keyhold PROPERTIES PREFIX "" C_VISIBILITY_PRESET default)
 target_compile_definitions(pam_keyhold PRIVATE _GNU_SOURCE)
 target_link_libraries(pam_keyhold PRIVATE ${PAM_LIBRARY})
@@ -105,6 +106,15 @@ if(BUILD_TESTING)
              $<TARGET_FILE:keyhold-simulator>)
 endif()
 
+find_program(MSGFMT msgfmt REQUIRED)
+foreach(language de)
+    add_custom_command(OUTPUT ${language}.mo DEPENDS po/${language}.po
+                       COMMAND ${MSGFMT} --check -o ${language}.mo ${CMAKE_SOURCE_DIR}/po/${language}.po)
+    add_custom_target(translation-${language} ALL DEPENDS ${language}.mo)
+    install(FILES ${CMAKE_CURRENT_BINARY_DIR}/${language}.mo DESTINATION ${CMAKE_INSTALL_LOCALEDIR}/${language}/LC_MESSAGES
+            RENAME keyhold.mo)
+endforeach()
+
 set(UNIT_DIR ${CMAKE_INSTALL_PREFIX}/lib/systemd/system)
 foreach(unit keyhold.service keyhold-account@.service keyhold-software.service)
     configure_file(data/${unit}.in ${unit} @ONLY)
@@ -113,6 +123,7 @@ endforeach()
 install(FILES data/keyhold.socket data/keyhold-account.socket data/keyhold-software.socket DESTINATION ${UNIT_DIR})
 install(FILES data/keyhold.tmpfiles DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/tmpfiles.d RENAME keyhold.conf)
 install(FILES data/keyhold.conf DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/keyhold)
+install(FILES data/pam-configs/keyhold data/pam-configs/keyhold-prepare DESTINATION ${CMAKE_INSTALL_DATADIR}/pam-configs)
 install(FILES data/keyhold.pam DESTINATION ${CMAKE_INSTALL_FULL_SYSCONFDIR}/pam.d RENAME keyhold)
 install(FILES data/io.github.masterxq.Keyhold1.conf DESTINATION ${CMAKE_INSTALL_DATADIR}/dbus-1/system.d)
 install(FILES data/io.github.masterxq.Keyhold1.service DESTINATION ${CMAKE_INSTALL_DATADIR}/dbus-1/system-services)

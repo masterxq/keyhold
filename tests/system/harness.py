@@ -28,6 +28,20 @@ STATE = "/var/lib/keyhold"
 PIN = "1111"
 
 
+# what pam-auth-update makes of the profiles of the package, and two modules behind it that want the password
+PAM = """auth [success=2 auth_err=die maxtries=die default=ignore] pam_keyhold.so debug
+auth [success=1 default=ignore] pam_unix.so nullok try_first_pass
+auth requisite pam_deny.so
+auth required pam_permit.so
+auth optional pam_exec.so quiet expose_authtok /usr/bin/tee -a /tmp/seen
+auth optional pam_keyhold.so prepare
+password [success=2 auth_err=die maxtries=die authtok_err=die default=ignore] pam_keyhold.so
+password [success=1 default=ignore] pam_unix.so obscure use_authtok try_first_pass yescrypt
+password requisite pam_deny.so
+password required pam_permit.so
+"""
+
+
 class Failure(Exception):
     pass
 
@@ -76,6 +90,7 @@ def prepare_machine():
     install("testagent")
     install("testwallet")
     install("testgreeter")
+    install("testsettings")
     install("noentry")
     os.makedirs("/etc/keyhold", exist_ok=True)
     shutil.copy("/src/data/keyhold.pam", "/etc/pam.d/keyhold")
@@ -85,8 +100,14 @@ def prepare_machine():
         file.write('<busconfig><policy user="root"><allow own="org.freedesktop.login1"/></policy>'
                    '<policy context="default"><allow send_destination="org.freedesktop.login1"/></policy></busconfig>')
     with open("/etc/pam.d/login-test", "w") as file:
-        file.write("auth [success=1 default=ignore] pam_unix.so\nauth requisite pam_deny.so\n"
-                   f"auth optional {BUILD}/pam_keyhold.so debug\nauth required pam_permit.so\n")
+        module = f"{BUILD}/pam_keyhold.so"
+        file.write(PAM.replace("pam_keyhold.so", module))
+    # what a half done update leaves behind
+    for name, module in (("login-missing", "/nowhere/pam_keyhold.so"), ("login-broken", "/tmp/pam_keyhold.so")):
+        with open(f"/etc/pam.d/{name}", "w") as file:
+            file.write(PAM.replace("pam_keyhold.so", module))
+    with open("/tmp/pam_keyhold.so", "w") as file:
+        file.write("not a module")
     os.makedirs("/run/dbus", exist_ok=True)
     subprocess.run(["dbus-uuidgen", "--ensure"], check=True)
     subprocess.Popen(["dbus-daemon", "--system", "--nofork", "--nopidfile"])
@@ -223,17 +244,21 @@ class System:
 
     def __init__(self, backend="simulator", environment=None):
         self.log = open("/tmp/log", "w+")
+        self.code = None
+        open("/tmp/seen", "w").close()
+        os.chmod("/tmp/seen", 0o666)
         for directory in (RUN, STATE, "/tmp/backend"):
             shutil.rmtree(directory, ignore_errors=True)
         os.makedirs(RUN + "/backend", mode=0o755)
         os.chmod(RUN, 0o755)
         os.chmod(RUN + "/backend", 0o700)
-        os.makedirs(STATE, mode=0o700)
+        os.makedirs(STATE)
+        os.chmod(STATE, 0o711)
         os.makedirs("/tmp/backend")
         subprocess.run(["chpasswd"], input=f"user:{PIN}\nother:2222\n", text=True, check=True)
         with open("/etc/keyhold/keyhold.conf", "w") as file:
             file.write(f"Backend={backend}\nAgents=/usr/bin/testagent\nWallets=/usr/bin/testwallet\n"
-                       "Unlockers=/usr/bin/testgreeter\n")
+                       "Unlockers=/usr/bin/testgreeter\nSetups=/usr/bin/testsettings\n")
         self.environment = {"PATH": "/usr/bin:/bin", "KEYHOLD_CRASH_FILE": "/run/keyhold/crash-at",
                             # for builds with a sanitizer; leaks cannot be looked for in a process nobody may trace
                             "ASAN_OPTIONS": "detect_leaks=0", **(environment or {})}
@@ -309,16 +334,31 @@ class System:
     def wallet(self, uid=1000):
         return self.client("/usr/bin/testwallet", uid)
 
-    def login(self, pin=PIN, uid=1000, program="/usr/bin/testgreeter", user="user"):
-        """The lock screen: PAM, as the user. Returns the result of PAM and the seconds it took."""
-        result = subprocess.run([program, f"{HERE}/pam.py", "login-test", user], input=pin, text=True,
+    def pam(self, answers, *arguments, service="login-test", uid=1000, program="/usr/bin/testgreeter", user="user"):
+        result = subprocess.run([program, f"{HERE}/pam.py", service, user, *arguments], input=answers, text=True,
                                 capture_output=True, user=uid, group=uid, extra_groups=[], cwd="/",
                                 env={"PATH": "/usr/bin:/bin"}, check=True)
-        code, seconds = result.stdout.split()
-        return int(code), float(seconds)
+        return json.loads(result.stdout)
+
+    def login(self, pin=PIN, uid=1000, program="/usr/bin/testgreeter", user="user"):
+        """The lock screen: PAM, as the user. Returns the result of PAM and the seconds it took."""
+        result = self.pam(pin, uid=uid, program=program, user=user)
+        return result["result"], result["seconds"]
+
+    def set_up(self, pin=PIN, uid=1000):
+        """Shows the code, as the page in the settings does; returns it."""
+        settings = self.client("/usr/bin/noentry", uid)
+        reply = settings.setting("BeginRecovery", pin)
+        equal(error(reply), None, "BeginRecovery")
+        equal(error(settings.setting("ConfirmRecovery")), None, "ConfirmRecovery")
+        settings.close()
+        self.code = reply["result"][0]["secret"]
+        return self.code
 
     def unlock(self, pin=PIN, agent=None):
-        """A login, until keyhold is through with it."""
+        """A login of an account that is set up, until keyhold is through with it."""
+        if not self.code:
+            self.set_up(pin)
         equal(self.login(pin)[0], 0, "PAM")
         client = agent or self.client("/usr/bin/noentry")
         wait_for(lambda: client.status()["unlocked"], 10, "not unlocked")

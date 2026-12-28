@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import os
-import signal
 import subprocess
 import sys
 import time
@@ -13,6 +12,8 @@ def ask(wallet):
 
 
 def waits_for_the_first_pin(system):
+    system.set_up()
+    system.restart()
     wallet = system.wallet()
     first = ask(wallet)
     second = ask(wallet)
@@ -37,6 +38,8 @@ def waits_for_the_first_pin(system):
 
 
 def restart_while_someone_waits(system):
+    system.set_up()
+    system.restart()
     wallet = system.wallet()
     number = ask(wallet)
     system.stop_daemon()
@@ -108,6 +111,8 @@ def session_survives_a_restart(system):
 
 
 def caller_leaves(system):
+    system.set_up()
+    system.restart()
     wallet = system.wallet()
     ask(wallet)
     wallet.close()
@@ -118,6 +123,9 @@ def caller_leaves(system):
 
 
 def users_are_apart(system):
+    system.set_up()
+    system.set_up("2222", 1001)
+    system.restart()
     mine = system.wallet()
     theirs = system.wallet(1001)
     first, second = ask(mine), ask(theirs)
@@ -126,11 +134,12 @@ def users_are_apart(system):
     check(not theirs.done(second))
     equal(system.login("2222", 1001, user="other")[0], 0)
     check(theirs.key(second) != password)
-    # nobody but root speaks for someone else
-    third = system.client("/usr/bin/noentry", 1001)
+    # nobody but root speaks for someone else, and besides him only lock screens at all
     system.restart()
     number = ask(mine)
-    third.wait(third.send(unlock=[1000, PIN]))
+    for program, uid in (("/usr/bin/testgreeter", 1001), ("/usr/bin/noentry", 1001), ("/usr/bin/noentry", 1000)):
+        third = system.client(program, uid)
+        third.wait(third.send(unlock=[1000, PIN]))
     time.sleep(0.5)
     check(not mine.done(number))
     equal(system.login(program=sys.executable, uid=0)[0], 0)
@@ -143,96 +152,29 @@ def account_without_password(system):
     password = wallet.key(ask(wallet))
     app = system.client()
     equal(error(app.wait(app.begin_key("CreateKey"))), "NotSetUp")
-    subprocess.run(["chpasswd"], input=f"user:{PIN}\n", text=True, check=True)
+    # the PIN of the set-up becomes the one of the account
+    system.set_up("7777")
+    system.restart()
     number = ask(wallet)
-    system.login()
+    time.sleep(0.3)
+    check(not wallet.done(number))
+    equal(system.login("7777")[0], 0)
     equal(wallet.key(number), password)
-
-
-def login_never_depends_on_keyhold(system):
-    equal(system.login()[0], 0)
-    os.kill(system.daemon.pid, signal.SIGSTOP)
-    for _ in range(3):
-        code, seconds = system.login()
-        equal(code, 0)
-        check(seconds < 1, f"hung: {seconds} s")
-    flood = subprocess.run([sys.executable, "-c", """
-import socket
-while True:
-    s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
-    s.setblocking(False)
-    s.connect("/run/keyhold/unlock.sock")
-"""], capture_output=True)
-    check(b"BlockingIOError" in flood.stderr)
-    hold = subprocess.Popen([sys.executable, "-c", """
-import socket, time
-keep = []
-try:
-    while True:
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
-        s.setblocking(False)
-        s.connect("/run/keyhold/unlock.sock")
-        keep.append(s)
-except BlockingIOError:
-    print("full", flush=True)
-    time.sleep(60)
-"""], stdout=subprocess.PIPE)
-    hold.stdout.readline()
-    code, seconds = system.login()
-    equal(code, 0)
-    check(seconds < 1, f"full queue: {seconds} s")
-    hold.kill()
-    hold.wait()
-    os.kill(system.daemon.pid, signal.SIGCONT)
-    system.stop_daemon()
-    code, seconds = system.login()
-    equal(code, 0)
-    check(seconds < 1, f"gone: {seconds} s")
-    os.unlink(f"{RUN}/unlock.sock")
-    code, seconds = system.login()
-    equal(code, 0)
-    check(seconds < 1, f"missing: {seconds} s")
-
-
-def guessing_is_slow_and_does_not_hold_up_the_real_pin(system):
-    guesser = system.client("/usr/bin/noentry")
-    for i in range(60):
-        guesser.wait(guesser.send(unlock=[1000, f"{i:04}"]))
-    wallet = system.wallet()
-    number = ask(wallet)
-    begin = time.monotonic()
-    equal(system.login()[0], 0)
-    wallet.key(number)
-    check(time.monotonic() - begin < 3, "the lock screen comes first")
-
-    # without a lock screen the real one waits, but is not lost
-    system.restart()
-    begin = time.monotonic()
-    for pin in ("0001", "0002", PIN):
-        guesser.wait(guesser.send(unlock=[1000, pin]))
-    number = ask(wallet)
-    wallet.key(number)
-    check(time.monotonic() - begin >= 4, "two wrong ones cost two pauses")
-
-    # the lock screen itself does not get to guess faster
-    system.restart()
-    greeter = system.client("/usr/bin/testgreeter")
-    begin = time.monotonic()
-    for pin in ("0001", "0002", PIN):
-        greeter.wait(greeter.send(unlock=[1000, pin]))
-    wallet.key(ask(wallet))
-    check(time.monotonic() - begin >= 4, "pauses for the lock screen as well")
+    equal(system.login("")[0], 7)
 
 
 def dead_backend(system):
-    for fault in ("tee off", "hang enroll", "hang begin"):
+    code = system.set_up()
+    for fault in ("tee off", "hang begin", "hang verify"):
         system.control("ok")
         system.control(fault)
         system.restart()
         wallet = system.wallet()
         number = ask(wallet)
+        equal(system.login()[0], 7, fault)
+        check(not wallet.done(number))
         begin = time.monotonic()
-        system.login()
+        equal(system.login(code)[0], 0, fault)
         wallet.key(number)
         check(time.monotonic() - begin < 3, f"{fault} holds up the wallet")
 
@@ -245,6 +187,7 @@ def nothing_leaks(system):
     time.sleep(0.5)
     system.control("finger add")
     subprocess.run(["chpasswd"], input="user:481516\n", text=True, check=True)
+    system.set_up("481516")
     system.login("990099")
     system.unlock("481516")
     wallet = system.wallet()
@@ -259,9 +202,11 @@ def nothing_leaks(system):
     agent.pin("481516")
     app.key(number)
     settings = system.client("/usr/bin/noentry")
-    code = settings.setting("BeginRecovery", "481516")["result"][0]["secret"]
-    settings.call(NAME + ".Settings", "ConfirmRecovery", "(uh)", 1, {"secret": code[5:9]})
-    secrets += [code, code.replace("-", "")]
+    for code in (system.code, system.set_up("481516")):
+        secrets += [code, code.replace("-", "")]
+    system.control("tee off")
+    equal(system.login(code)[0], 0)
+    system.control("ok")
     settings.setting("ChangePin", "481516", "2342230")
     processes = [p.pid for p in system.processes[:4]] + [system.daemon.pid]
     texts = {"log": system.logs().encode()}
@@ -276,7 +221,7 @@ def nothing_leaks(system):
     with open("/tmp/bus", "rb") as file:
         texts["bus"] = file.read()
     check(b"SubmitPin" in texts["bus"], "the monitor works")
-    for name in os.listdir(STATE):
+    for name in (name for name in os.listdir(STATE) if name.endswith(".json")):
         equal(os.stat(f"{STATE}/{name}").st_mode & 0o777, 0o600, name)
         with open(f"{STATE}/{name}", "rb") as file:
             texts[name] = file.read()
@@ -286,5 +231,4 @@ def nothing_leaks(system):
 
 
 main([waits_for_the_first_pin, restart_while_someone_waits, session_survives_a_restart, caller_leaves, users_are_apart,
-      account_without_password, login_never_depends_on_keyhold, guessing_is_slow_and_does_not_hold_up_the_real_pin,
-      dead_backend, nothing_leaks], sys.argv[1:])
+      account_without_password, dead_backend, nothing_leaks], sys.argv[1:])

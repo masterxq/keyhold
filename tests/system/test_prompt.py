@@ -25,7 +25,7 @@ def what_the_prompt_is_told(system):
     details = agent.shown()
     equal(details, {"app-id": "org.test.app", "app-name": "The org.test.app", "icon": "org.test.app",
                     "pid": app.process.pid, "action": "get", "key": "vault", "reason": "Open the vault: ä",
-                    "finger": True, "finger-hint": "none"})
+                    "finger": True, "finger-hint": "none", "method": "pin"})
     system.finger("match")
     agent.ended("ok")
     equal(len(app.key(number)), 32)
@@ -163,7 +163,7 @@ def lockout(system):
     number = app.begin_key("GetKey")
     agent.approve()
     equal(app.key(number), key)
-    # the screen itself still unlocks
+    # the same count for the screen
     equal(system.login()[0], 0)
 
 
@@ -290,29 +290,60 @@ def hardware_does_not_answer(system):
         except OSError:
             pass
         begin = time.monotonic()
-        equal(error(app.wait(app.begin_key("GetKey"))), "Unavailable", fault)
+        equal(error(app.wait(app.begin_key("CreateKey", "new"))), "Unavailable", fault)
         check(time.monotonic() - begin < 5)
         # nothing makes a key look lost or missing
         equal(error(app.wait(app.begin_key("CreateKey"))), "Exists", fault)
     agent.quiet()
     system.start("keyhold-simulator", "/run/keyhold/backend/simulator.sock", "/tmp/backend", "/run/keyhold/control")
-
-    def back():
-        reply = app.begin_key("GetKey")
-        time.sleep(0.2)
-        return not app.done(reply)
-    wait_for(back)
+    wait_for(lambda: app.status()["problem"] == "")
+    number = app.begin_key("GetKey")
     agent.approve()
+    equal(app.key(number), key)
+
+
+def silent_hardware_and_the_code(system):
+    agent, app, key = ready(system)
+    number = app.begin_key("CreateKey", "private", recoverable=False)
+    agent.approve()
+    app.key(number)
+    system.control("tee off")
+    # every access asks for the code
+    for _ in range(2):
+        number = app.begin_key("GetKey")
+        details = agent.shown()
+        equal((details["method"], details["finger"]), ("code", False))
+        for wrong in (PIN, "0000-0000-0000"):
+            agent.pin(wrong)
+            agent.state("checking")
+            agent.state("pin-wrong")
+        agent.pin(system.code.lower())
+        agent.state("checking")
+        agent.ended("ok")
+        equal(app.key(number), key)
+    equal(error(app.wait(app.begin_key("CreateKey", "new"))), "Unavailable")
+    equal(error(app.wait(app.begin_key("GetKey", "private"))), "Unavailable")
+    system.control("ok")
+    number = app.begin_key("GetKey")
+    equal(agent.shown()["method"], "pin")
+    agent.pin(PIN)
+    equal(app.key(number), key)
 
 
 def lost_key(system):
-    agent, app, key = ready(system, finger=False)
+    agent, app, _ = ready(system, finger=False, key=False)
+    number = app.begin_key("CreateKey", recoverable=False)
+    agent.approve()
+    key = app.key(number)
     system.control("wipe")
     equal(error(app.wait(app.begin_key("GetKey"))), "KeyLost")
     equal(error(app.wait(app.begin_key("CreateKey"))), "Exists")
     agent.quiet()
     status = app.status()
     equal((status["problem"], status["lost-keys"]), ("lost", [["org.test.app", "vault"]]))
+    equal(error(app.wait(app.begin_key("CreateKey", replace_lost=True))), "Unavailable", "nothing to protect it with")
+    equal(error(app.setting("Restore", system.code, PIN)), None)
+    equal(error(app.wait(app.begin_key("GetKey"))), "KeyLost")
     number = app.begin_key("CreateKey", replace_lost=True)
     agent.approve()
     fresh = app.key(number)
@@ -326,9 +357,9 @@ def lost_key(system):
 def capabilities(system):
     _, app, _ = ready(system, key=False)
     equal(app.call(APPS, "GetCapabilities")["result"][0],
-          {"version": 1, "pin": "hardware", "finger": "hardware", "pin-set": True, "recovery-set": False})
+          {"version": 1, "pin": "hardware", "finger": "hardware", "pin-set": True, "recovery-set": True})
 
 
 main([what_the_prompt_is_told, finger_and_pin, ways_to_hand_over_a_pin, why_there_is_no_finger, sensor_fails_while_it_waits,
       lockout, every_way_to_end_it, lock_of_another_user, background_and_two_at_once, cancelled_while_the_key_is_made,
-      life_of_a_key, hardware_does_not_answer, lost_key, capabilities], sys.argv[1:])
+      life_of_a_key, hardware_does_not_answer, silent_hardware_and_the_code, lost_key, capabilities], sys.argv[1:])

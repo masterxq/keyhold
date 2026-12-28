@@ -98,6 +98,7 @@ ColumnLayout {
                 : i18nd("keyhold", "The old code is no longer valid after this. Confirm with your PIN.");
         }
         onAccepted: root.send()
+        Component.onCompleted: if (visible) focusFirst()
     }
 
     CodeView {

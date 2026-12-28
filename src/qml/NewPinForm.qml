@@ -14,6 +14,7 @@ ColumnLayout {
     property bool askCode: false
     property bool askOld: false
     property bool askNew: true
+    property bool letters: false // on the keyboard
     property string introduction
     property string error
 
@@ -48,8 +49,26 @@ ColumnLayout {
         }
     }
 
+    // For a page that is there to type something: the keyboard comes without a tap. The compositor shows it only once
+    // the window is active and the field takes text input, so ask until it is there.
     function focusFirst(): void {
         (askCode ? codeField : askOld ? oldField : newField).forceActiveFocus();
+        keyboard.attempts = 0;
+        keyboard.start();
+    }
+
+    Timer {
+        id: keyboard
+        property int attempts: 0
+        interval: 150
+        repeat: true
+        onTriggered: {
+            if (Qt.inputMethod.visible || ++attempts > 15) {
+                stop();
+            } else if (root.Window.active) {
+                Qt.inputMethod.show();
+            }
+        }
     }
 
     // Return goes on to the next empty field
@@ -92,6 +111,8 @@ ColumnLayout {
             }
             PinField {
                 id: oldField
+                letters: root.letters
+                onLettersToggled: root.letters = !root.letters
                 visible: root.askOld
                 enabled: !root.settings.busy
                 placeholderText: i18nd("keyhold", "Current PIN")
@@ -99,6 +120,8 @@ ColumnLayout {
             }
             PinField {
                 id: newField
+                letters: root.letters
+                onLettersToggled: root.letters = !root.letters
                 visible: root.askNew
                 enabled: !root.settings.busy
                 placeholderText: i18nd("keyhold", "New PIN")
@@ -106,6 +129,8 @@ ColumnLayout {
             }
             PinField {
                 id: againField
+                letters: root.letters
+                onLettersToggled: root.letters = !root.letters
                 visible: root.askNew
                 enabled: !root.settings.busy
                 placeholderText: i18nd("keyhold", "Repeat new PIN")

@@ -33,7 +33,7 @@ FocusScope {
         }
         switch (details["finger-hint"]) {
         case "first-pin":
-            return i18nd("keyhold", "After a restart the PIN is needed once.");
+            return i18nd("keyhold", "Enter the PIN once. After that your fingerprint works.");
         case "changed":
             return i18nd("keyhold", "Your fingerprints have changed. Confirm once with the PIN.");
         case "sensor":
@@ -279,6 +279,7 @@ FocusScope {
                     readOnly: root.checking
                     Layout.fillWidth: true
                     horizontalAlignment: Text.AlignHCenter
+                    font.capitalization: root.mode === "code" && text !== "" ? Font.AllUppercase : Font.MixedCase
                     echoMode: root.mode === "code" ? TextInput.Normal : TextInput.Password
                     placeholderText: root.mode === "code" ? i18nd("keyhold", "Recovery code") : i18nd("keyhold", "PIN")
                     Accessible.name: placeholderText

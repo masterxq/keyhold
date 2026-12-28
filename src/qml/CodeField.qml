@@ -14,6 +14,7 @@ QQC2.TextField {
     Layout.fillWidth: true
     placeholderText: i18nd("keyhold", "Recovery code")
     Accessible.name: placeholderText
+    font.capitalization: text !== "" ? Font.AllUppercase : Font.MixedCase // as it is on the paper
     inputMethodHints: Qt.ImhPreferUppercase | Qt.ImhNoPredictiveText | Qt.ImhSensitiveData
 
     onTextChanged: {

@@ -13,6 +13,11 @@ Item {
     property bool initialSetup: false
     // a key of the prompt was pressed, for haptic feedback
     signal keyPressed()
+    // the prompt is above an application; back in the navigation bar closes it
+    readonly property bool promptOpen: promptAgent.active
+    function closePrompt(): void {
+        promptAgent.cancel();
+    }
 
     Agent {
         id: promptAgent

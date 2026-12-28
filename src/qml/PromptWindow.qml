@@ -58,8 +58,8 @@ Window {
     }
 
     Rectangle {
-        readonly property real keyboardHeight: Qt.inputMethod.visible ? Math.max(0, root.height - Qt.inputMethod.keyboardRectangle.y) : 0
-        readonly property real available: root.height - keyboardHeight
+        // the compositor makes the window smaller while the keyboard is there
+        readonly property real available: root.height
         readonly property bool wide: root.width > available
 
         Kirigami.Theme.inherit: false

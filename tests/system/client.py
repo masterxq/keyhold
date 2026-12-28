@@ -109,10 +109,11 @@ def unlock(number, uid, pin):
                + struct.pack("<HHI", 16, 0, len(data)) + data)
     with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as connection:
         connection.connect("/run/keyhold/unlock.sock")
-        connection.send(message)
         connection.settimeout(10)
         answers = 0
         try:
+            # who is refused may find nobody there any more
+            connection.send(message)
             while connection.recv(256):
                 answers += 1
         except OSError:

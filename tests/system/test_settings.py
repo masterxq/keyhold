@@ -310,6 +310,12 @@ def offline_tool(system):
     equal(tool("--wallet")[:2], (0, password + "\n"))
     equal(tool("--key", "org.test.app", "vault")[:2], (0, key.encode("latin-1").hex() + "\n"))
     equal(tool("--key", "org.test.app", "vault", "--raw")[:2], (0, key))
+    # and without any of our code, as docs/store.md tells it
+    with open("/src/docs/store.md", encoding="utf-8") as file:
+        script = file.read().split("```python\n")[1].split("```")[0]
+    script = script.replace("1000.json", copy).replace("ABCDEFGHJKMN", code.replace("-", ""))
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True)
+    equal(result.stdout, f"{password}\norg.test.app vault {key.encode('latin-1').hex()}\n")
     check(tool("--key", "org.test.app", "missing")[0] != 0)
     check(tool("--wallet", typed="0000-0000-0000")[0] != 0)
     check("typing error" in tool("--wallet", typed=code[:-1] + ("7" if code[-1] == "8" else "8"))[2])

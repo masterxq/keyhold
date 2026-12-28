@@ -216,6 +216,11 @@ Outcome TeeBackend::enrollPin(uint32_t account, const Secret &pin, View current,
         return outcome;
     if (m_gatekeeper.enroll(result.user + 1, probeText(), result.probe).code != GkAnswer::Ok)
         return {Status::Unavailable};
+    // Nobody knows of an enrolment that counts, as with the store of a deleted account or a damaged one: what is in the
+    // other place would be good for copies of that store for ever
+    const uint32_t other = result.user + UsersPerPlace;
+    if (!kept && !(m_gatekeeper.remove(other) && m_gatekeeper.remove(other + 1)))
+        return {Status::Unavailable};
     credential = result.pack();
     return {};
 }

@@ -48,7 +48,7 @@ Status: 0 ok, 1 wrong pin, 2 locked out, 3 lost, 4 changed, 5 unavailable, 6 not
   disk must not refuse the right PIN.
 - An enrolment is always a new identity: nothing that was sealed before opens with it. The current one of the account goes on
   beside it, until keyholdd has stored the new one. Any other enrolment of the account may end, so one that a crash left
-  behind takes no room.
+  behind takes no room. Without a current one all others end, as far as the hardware can.
 - retire-pin ends an enrolment for good, for copies of its credential too, as far as the hardware can. `ok` also when it had
   ended before, and for one that has the place of the current one.
 - Credentials and blobs are opaque to keyholdd, which stores them. The backend keeps no state that would have to match them.

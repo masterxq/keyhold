@@ -212,6 +212,27 @@ TEST(a_retired_enrolment_opens_nothing)
         CHECK(sealed.openWith(sealed.credential, "1234") != Status::Ok);
 }
 
+TEST(the_first_enrolment_ends_all_others)
+{
+    // in whatever place they are
+    for (const bool changed : {false, true}) {
+        Sealed sealed;
+        Bytes credential = sealed.credential;
+        if (changed) {
+            REQUIRE(sealed.client.enrollPin(sealed.account, pin("567890"), sealed.credential, credential).status == Status::Ok);
+            REQUIRE(sealed.client.seal(Method::Pin, credential, sealed.secret, sealed.blob) == Status::Ok);
+        }
+        Bytes next;
+        REQUIRE(sealed.client.enrollPin(sealed.account, pin("1234"), {}, next).status == Status::Ok);
+        Capabilities capabilities;
+        REQUIRE(sealed.client.capabilities(capabilities) == Status::Ok);
+        if (capabilities.pin == Level::Hardware)
+            CHECK(sealed.openWith(credential, changed ? "567890" : "1234") != Status::Ok);
+        REQUIRE(sealed.client.seal(Method::Pin, next, sealed.secret, sealed.blob) == Status::Ok);
+        CHECK(sealed.openWith(next, "1234") == Status::Ok);
+    }
+}
+
 TEST(new_identity_does_not_open_old_blobs)
 {
     Sealed sealed;

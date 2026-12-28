@@ -148,6 +148,7 @@ TEST(failures_keep_their_place_on_the_disk)
         failures.success(id);
         for (int i = 0; i < 1000; ++i)
             CHECK(failures.attempt(Secret::random(32)));
+        failures.success(other); // its first one may have made room or not
         for (int i = 0; i < 5; ++i)
             CHECK(failures.attempt(other));
     }

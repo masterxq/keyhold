@@ -93,7 +93,9 @@ class Phone:
             command += ["-v", os.path.abspath(packages) + ":/debs:ro"]
         if os.environ.get("KEYHOLD_ACCEPTANCE_SIGMO"):
             command += ["-v", os.path.abspath(os.environ["KEYHOLD_ACCEPTANCE_SIGMO"]) + ":/sigmo:ro"]
-        r = subprocess.run(command + [IMAGE], capture_output=True, text=True)
+        # with nothing to be there before the packages, an image that has them already does
+        installed = os.environ.get("KEYHOLD_ACCEPTANCE_INSTALLED") if packages and not prepare else None
+        r = subprocess.run(command + [installed or IMAGE], capture_output=True, text=True)
         if r.returncode:
             raise BenchError(r.stderr)
         self._system_ready()
@@ -101,7 +103,7 @@ class Phone:
         self.root("printf 'LANG=%s.UTF-8\\n' > /etc/default/locale" % self.language)
         for command in prepare:
             self.root(command)
-        if packages:
+        if packages and not installed:
             self.root("DEBIAN_FRONTEND=noninteractive dpkg --force-unsafe-io -i /debs/*.deb && systemctl daemon-reload", timeout=120)
         for command in install:
             self.root(command)

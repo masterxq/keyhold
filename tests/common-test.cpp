@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "check.h"
 #include "code.h"
+#include "channel.h"
 #include "failures.h"
 #include "wire.h"
 
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <crypt.h>
 #include <unistd.h>
@@ -101,6 +103,61 @@ TEST(login_hash)
     CHECK(hash == crypt(printed.c_str(), hash.c_str()));
     CHECK(hash != crypt(std::string(made.text()).c_str(), hash.c_str()));
     CHECK(hash != code::loginHash(made));
+}
+
+TEST(failures_keep_their_place_on_the_disk)
+{
+    char folder[] = "/tmp/failures-XXXXXX";
+    REQUIRE(mkdtemp(folder));
+    const std::string file = std::string(folder) + "/failures";
+    const auto size = [&] {
+        struct stat info {};
+        return stat(file.c_str(), &info) == 0 ? info.st_size : -1;
+    };
+    const Secret id = Secret::random(32);
+    const Secret other = Secret::random(32);
+    off_t full = 0;
+    ino_t inode = 0;
+    {
+        Failures failures(file);
+        full = size();
+        CHECK(full > 0); // before anybody typed a PIN
+        for (int i = 0; i < 5; ++i)
+            CHECK(failures.attempt(id));
+        CHECK(failures.attempt(other));
+        struct stat info {};
+        stat(file.c_str(), &info);
+        inode = info.st_ino;
+    }
+    CHECK(Failures(file).wait(id) > 25 && Failures(file).wait(other) == 0);
+    // a write that was cut short costs the last change only: the one of "other"
+    for (int copy = 0; copy < 2; ++copy) {
+        const std::string damaged = file + std::to_string(copy);
+        CHECK(replaceFile(damaged, *[&] {
+            const Fd fd(open(file.c_str(), O_RDONLY));
+            Bytes data(size_t(full), 0);
+            CHECK(read(fd.get(), data.data(), data.size()) == full);
+            std::fill_n(data.begin() + copy * full / 2 + full / 4, 100, uint8_t('x'));
+            return std::make_optional(data);
+        }()));
+        CHECK(Failures(damaged).wait(id) > 25);
+    }
+    // goes on from there, always over the same place
+    {
+        Failures failures(file);
+        failures.success(id);
+        for (int i = 0; i < 1000; ++i)
+            CHECK(failures.attempt(Secret::random(32)));
+        for (int i = 0; i < 5; ++i)
+            CHECK(failures.attempt(other));
+    }
+    CHECK(Failures(file).wait(id) == 0 && Failures(file).wait(other) > 25);
+    struct stat info {};
+    stat(file.c_str(), &info);
+    CHECK(info.st_size == full && info.st_ino == inode);
+    for (const char *suffix : {"", "0", "1"})
+        unlink((file + suffix).c_str());
+    CHECK(rmdir(folder) == 0);
 }
 
 TEST(messages)

@@ -10,7 +10,7 @@
 namespace keyhold
 {
 /// Counts wrong PINs per credential and says how long to wait, with the timing of the Android Gatekeeper. With a file
-/// the count survives a restart of the process and of the machine.
+/// the count survives a restart of the process and of the machine, and goes on when the disk is full.
 class Failures
 {
 public:
@@ -34,10 +34,15 @@ private:
         std::string boot; ///< the boot it was counted in
     };
     int64_t now() const;
-    bool save() const;
+    void read(View copy);
+    std::string content() const;
+    bool save();
 
     std::string m_file;
+    bool m_allocated = false; ///< the file has its full size
+    uint64_t m_number = 0; ///< of the last copy
     std::string m_boot;
+    std::string m_latest; ///< the entry of the last try
     std::map<std::string, Entry> m_entries;
     int64_t m_offset = 0;
 };

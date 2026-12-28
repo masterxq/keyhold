@@ -43,7 +43,8 @@ Status: 0 ok, 1 wrong pin, 2 locked out, 3 lost, 4 changed, 5 unavailable, 6 not
 - `lost` means never again, and only for certain. Every doubt is `unavailable`: keyholdd then keeps everything and asks the
   user for the recovery code.
 - A PIN that is right is never called wrong. A backend that lost its own memory answers `lost` or `unavailable`.
-- Wrong PINs are counted across restarts and reboots, before the PIN is checked.
+- Wrong PINs are counted across restarts and reboots, before the PIN is checked. The place for it is taken in advance: a full
+  disk must not refuse the right PIN.
 - Credentials and blobs are opaque to keyholdd, which stores them. The backend keeps no state that would have to match them.
 - With the old pair, enroll-pin gives a second credential for the same identity: every blob opens with either, until keyholdd
   has stored the new one.

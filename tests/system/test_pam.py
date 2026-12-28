@@ -95,6 +95,45 @@ def backend_is_silent_or_forgot(system):
             equal(screen(client)["code-needed"], False)
 
 
+def disk_without_space(system):
+    """The PIN goes on, and wrong ones count: whoever has to make room must get in first."""
+    small = "/tmp/small"
+    os.makedirs(small, exist_ok=True)
+    subprocess.run(["mount", "-t", "tmpfs", "-o", "size=256k", "none", small], check=True)
+
+    def backend():
+        if os.path.exists(f"{RUN}/backend/software.sock"):
+            os.unlink(f"{RUN}/backend/software.sock")
+        process = system.start("keyhold-software", f"{RUN}/backend/software.sock", small)
+        wait_for(lambda: os.path.exists(f"{RUN}/backend/software.sock"))
+        return process
+    try:
+        system.processes[1].kill()
+        system.processes[1].wait()
+        software = backend()
+        with open("/etc/keyhold/keyhold.conf") as file:
+            text = file.read()
+        with open("/etc/keyhold/keyhold.conf", "w") as file:
+            file.write(text.replace("Backend=simulator", "Backend=software"))
+        system.restart()
+        system.set_up()
+        with open(f"{small}/rest", "wb", buffering=0) as file:
+            try:
+                while file.write(b"x" * 512):
+                    pass
+            except OSError:
+                pass
+        equal(system.client("/usr/bin/noentry").status()["backend"], "software")
+        equal([system.pam(text)["result"] for text in (PIN, "9999", PIN)], [0, 7, 0])
+        equal([system.pam("9999")["result"] for _ in range(5)], [7, 7, 7, 7, 11])
+        software.kill()
+        software.wait()
+        backend()
+        equal((system.pam(PIN)["result"], system.pam(system.code)["result"]), (11, 0), "the count is on the disk")
+    finally:
+        subprocess.run(["umount", "-l", small], check=True)
+
+
 def keyhold_is_silent(system):
     system.set_up()
     os.kill(system.daemon.pid, signal.SIGSTOP)
@@ -217,5 +256,5 @@ def change_with_passwd(system):
           [line for line in before.splitlines() if line.startswith("user:")], f"/etc/shadow {result.stderr}")
 
 
-main([account_that_is_not_set_up, account_that_is_set_up, lockout, backend_is_silent_or_forgot, keyhold_is_silent,
+main([account_that_is_not_set_up, account_that_is_set_up, lockout, backend_is_silent_or_forgot, disk_without_space, keyhold_is_silent,
       pin_typed_during_a_crash, from_another_machine, module_is_missing_or_broken, change_with_passwd], sys.argv[1:])

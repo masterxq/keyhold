@@ -71,7 +71,7 @@ bool Agent::Begin(const QString &prompt, const QVariantMap &details)
     m_details = details;
     m_waiting = message();
     setDelayedReply(true);
-    m_patienceLeft = 5;
+    m_patienceLeft = 3;
     m_patience.start();
     look(false);
     return false; // not sent

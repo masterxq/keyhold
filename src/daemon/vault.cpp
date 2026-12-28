@@ -602,7 +602,6 @@ Vault::Status Vault::status(uint32_t uid)
         if (isLost(uid, user, key))
             status.lostKeys.emplace_back(key.app, key.name);
     }
-    status.lost = status.lost || !status.lostKeys.empty();
     status.newPin = client(status.backend).capabilities(status.capabilities) == BackendStatus::Ok
         && status.capabilities.pin != backend::Level::None;
     status.silent = !status.newPin || session.codeNeeded;

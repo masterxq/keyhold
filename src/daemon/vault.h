@@ -121,7 +121,7 @@ public:
         bool prepared = false;
         bool unlocked = false;
         int64_t recoveryCreated = 0;
-        bool lost = false;
+        bool lost = false; ///< restore() helps; not said of single keys, see lostKeys
         bool silent = false; ///< the backend does not answer, or not to the PIN
         bool newPin = false; ///< restore() can set a PIN now
         bool codeKnown = false;

@@ -138,7 +138,7 @@ int status()
     const auto lost = status.value(u"lost-keys"_s).value<QDBusArgument>();
     const QString problem = status.value(u"problem"_s).toString();
     if (problem == u"lost")
-        puts("problem:        something is lost; see restore and start-over");
+        puts("problem:        the PIN opens nothing any more; restore with the recovery code");
     else if (problem == u"hardware")
         printf("problem:        the PIN cannot be checked; the recovery code opens everything until it can be%s\n",
                yes(u"new-pin"_s) ? ",\n                or set a new PIN with restore" : "");

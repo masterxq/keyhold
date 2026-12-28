@@ -1,0 +1,18 @@
+Source: keyhold
+Section: utils
+Priority: optional
+Maintainer: masterxq <masterxq@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13), cmake, pkgconf, qt6-base-dev, libsodium-dev (>= 1.0.18), libpam0g-dev,
+ libsystemd-dev
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: keyhold
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, libpam-modules
+Description: wallet password and application keys released by the PIN of the account
+ Opens the KDE wallet with the first unlock after boot, and gives applications
+ keys that are released only after a fresh fingerprint or PIN, protected by the
+ hardware of the device where there is a backend for it. A recovery code on
+ paper brings everything back after a failure or on another device, also
+ without this service.

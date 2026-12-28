@@ -46,7 +46,7 @@ WORDS = {
            "next": r"next|continue|confirm|done", "do-change": r"change( pin)?$|save|apply|ok$|set pin", "do-create": r"create|show.* code|next|continue",
            "do-restore": r"^restore", "unlock-once": r"(unlock|pin)",
            "same-again": r"same pin once more", "not-same": r"not the same", "cannot-restore": r"cannot be restored", "give-up": r"^remove lost",
-           "row-pin": r"^change pin", "row-code": r"^recovery code"},
+           "not-valid": r"code.* is not valid", "row-pin": r"^change pin", "row-code": r"^recovery code"},
     "de": {"cancel": r"^abbrechen$", "wrong": r"falsche pin|pin (ist )?falsch", "not-recognised": r"nicht erkannt",
            "seconds": r"\b\d+\s*(s|sek|sekunden?)\b", "finger-or-pin": r"finger", "changed": r"finger.*(geändert|hinzugefügt|gelöscht)",
            "first-pin": r"(start|neustart|einschalten).*pin|pin.*(start|neustart|einschalten)", "sensor": r"(sensor|finger).*nicht verfügbar",
@@ -57,7 +57,7 @@ WORDS = {
            "next": r"weiter|fertig|bestätigen", "do-change": r"ändern|speichern|anwenden|ok$|festlegen", "do-create": r"erstellen|code anzeigen|weiter",
            "do-restore": r"^wiederherstellen", "unlock-once": r"(entsperr|pin)",
            "same-again": r"dieselbe pin noch einmal", "not-same": r"nicht dieselbe", "cannot-restore": r"nicht wiederherstellen", "give-up": r"^verlorene",
-           "row-pin": r"^pin ändern", "row-code": r"^wiederherstellungscode"},
+           "not-valid": r"gezeigte code gilt nicht", "row-pin": r"^pin ändern", "row-code": r"^wiederherstellungscode"},
 }
 
 

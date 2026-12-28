@@ -131,6 +131,144 @@ def new_pin(bench):
     p.unlock(NEW)
 
 
+def is_valid(p, code):
+    """The page is through: the account is set up, and with the code that was on the screen."""
+    wait_until(lambda: p.status()["set-up"], 5, 0.2, "one tap ends it")
+    expect(p.account_accepts(code), "the code on the screen is the emergency login")
+
+
+@case("F17-wizard-lock", "The phone locks while the first setup shows the code: the same code is there afterwards, and going on works",
+      needs="ui", seconds=90)
+def wizard_lock(bench):
+    p = bench.phone(set_up=False, session=False)
+    start_wizard(p)
+    p.unlock()
+
+    def shown():
+        try:
+            return code_on_screen(p, 0)
+        except AssertionError:
+            return None
+    next_until(p, shown, "setting up never shows the code")
+    code = shown()
+    time.sleep(1.5)  # a lock right after the unlock is lost
+    p.lock()
+    p.unlock()
+    time.sleep(2)
+    expect(shown() == code, "it is still the same code")
+    p.tap_button(p.words("next"))
+    is_valid(p, code)
+
+
+@case("F17-wizard-restart", "The service starts again while the first setup shows the code: the page says that it is not valid, and there is another one",
+      needs="ui", seconds=90, languages=BOTH)
+def wizard_restart(bench):
+    p = bench.phone(set_up=False, session=False)
+    start_wizard(p)
+    p.unlock()
+
+    def shown():
+        try:
+            return code_on_screen(p, 0)
+        except AssertionError:
+            return None
+    next_until(p, shown, "setting up never shows the code")
+    code = shown()
+    p.service("restart")
+    time.sleep(1)
+    p.tap_button(p.words("next"))
+    expect(p.says(p.words("not-valid"), 5), "the page says that the code is not valid")
+    time.sleep(1)  # the message fades in
+    p.screenshot("SETUP-1-again")
+    p.type_into(re.compile("^PIN$"), PIN)
+    p.tap_button(p.words("next"))
+    second = code_on_screen(p)
+    expect(second != code, "it is a new code")
+    p.tap_button(p.words("next"))
+    is_valid(p, second)
+
+
+@case("F17-page-restart", "The service starts again while the code is shown: the page says that it is not valid, the next unlock brings another one",
+      needs="ui", seconds=90, languages=BOTH)
+def page_restart(bench):
+    p = bench.unlocked_phone(set_up=False)
+    code = code_on_screen(p)
+    p.service("restart")
+    time.sleep(1)
+    p.tap_button(p.words("next"))
+    expect(p.says(p.words("not-valid"), 5), "the page says that the code is not valid")
+    expect(code not in " ".join(p.texts()), "the code is gone from the screen")
+    p.screenshot("SETUP-4-not-valid")
+    p.tap_button(p.words("next"))
+    time.sleep(1.5)
+    expect(not p.status()["set-up"] and p.account_accepts(PIN), "nothing has changed")
+    p.lock()
+    p.unlock()
+    second = code_on_screen(p)
+    p.tap_button(p.words("next"))
+    is_valid(p, second)
+
+
+@case("F17-two-pages", "Another page got a code meanwhile: the one that is through says that its code is not valid and shows another",
+      needs="ui", seconds=90, languages=BOTH)
+def two_pages(bench):
+    p = bench.unlocked_phone(set_up=False)
+    first = code_on_screen(p)
+    other = p.settings("BeginRecovery", PIN)["value"]
+    p.tap_button(p.words("next"))
+    expect(p.says(p.words("not-valid"), 8), "the page says that the code is not valid")
+    time.sleep(1)  # the message fades in
+    p.screenshot("SETUP-4-replaced")
+    p.expect_fits()
+    second = code_on_screen(p)
+    expect(second not in (first, other), "it shows another one")
+    p.tap_button(p.words("next"))
+    is_valid(p, second)
+    expect(not p.account_accepts(first) and not p.account_accepts(other), "and only this one counts")
+
+
+@case("F17-slow", "With a slow service the page shows one code, and it stays the one", needs="ui", seconds=90)
+def slow(bench):
+    p = bench.phone(set_up=False)
+    # every answer of the hardware takes about half a second
+    p.root("systemd-run -q sh -c 'pid=$(systemctl show -P MainPID keyhold-simulator); while :; do kill -STOP $pid; sleep 0.5; kill -CONT $pid; sleep 0.01; done'")
+    # and other programs are busy with the service, so that the screens hear of changes again and again
+    p.root("echo %s | tee /tmp/pin" % PIN)
+    p.start("sh -c 'for i in $(seq 40); do /acceptance/clients/settings-call StartOver < /tmp/pin & sleep 0.35; done'")
+    p.unlock()
+    codes = []
+    end = time.monotonic() + 15
+    while time.monotonic() < end:
+        try:
+            code = code_on_screen(p, 0.1)
+        except AssertionError:
+            continue
+        if code not in codes:
+            codes.append(code)
+            end = time.monotonic() + 8
+    expect(len(codes) == 1, "one code is shown", codes)
+    p.tap_button(p.words("next"))
+    wait_until(lambda: p.status()["set-up"], 20, 0.2, "one tap ends it")
+    expect(p.account_accepts(codes[0]), "it is the emergency login")
+
+
+@case("F18-lock", "The phone locks while the settings show a new code: it is still there afterwards and becomes valid", needs="ui", seconds=90)
+def new_code_lock(bench):
+    p = bench.unlocked_phone()
+    old = p.code
+    p.open_page("recovery")
+    p.type_into(p.words("old-pin"), PIN)
+    p.tap_button(p.words("do-create"))
+    new = code_on_screen(p)
+    p.lock()
+    p.unlock()
+    time.sleep(1)
+    expect(code_on_screen(p) == new, "it is still the same code")
+    p.tap_button(p.words("next"))
+    wait_until(lambda: p.account_accepts(new), 5, 0.2, "it is valid")
+    expect(not p.account_accepts(old), "and the old one is not")
+
+
 @case("F17-only-listed", "A program that is not meant for it cannot take the code of a new account", ["anybody-sets-up"], seconds=60)
 def only_listed(bench):
     p = bench.phone(set_up=False)

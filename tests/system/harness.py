@@ -234,7 +234,9 @@ class System:
         with open("/etc/keyhold/keyhold.conf", "w") as file:
             file.write(f"Backend={backend}\nAgents=/usr/bin/testagent\nWallets=/usr/bin/testwallet\n"
                        "Unlockers=/usr/bin/testgreeter\n")
-        self.environment = {"PATH": "/usr/bin:/bin", "KEYHOLD_CRASH_FILE": "/run/keyhold/crash-at", **(environment or {})}
+        self.environment = {"PATH": "/usr/bin:/bin", "KEYHOLD_CRASH_FILE": "/run/keyhold/crash-at",
+                            # for builds with a sanitizer; leaks cannot be looked for in a process nobody may trace
+                            "ASAN_OPTIONS": "detect_leaks=0", **(environment or {})}
         self.processes = []
         self.clients = []
         self.daemon = None

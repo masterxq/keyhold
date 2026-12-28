@@ -1,0 +1,38 @@
+[Unit]
+Description=Check or change of an account password for keyhold
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=@CMAKE_INSTALL_FULL_LIBEXECDIR@/keyhold/keyhold-account
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+RuntimeMaxSec=30
+UMask=0077
+LimitCORE=0
+LimitMEMLOCK=8M
+MemorySwapMax=0
+# replaces /etc/shadow
+ProtectSystem=strict
+ReadWritePaths=/etc
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_AUDIT_WRITE
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+IPAddressDeny=any
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+KeyringMode=private

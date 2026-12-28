@@ -57,7 +57,7 @@ void UnlockSocket::receive(int fd, Peer peer, Line line)
         return;
     const auto message = Message::parse(View(data).first(size_t(size)));
     const auto uid = message ? message->number(Tag::User) : std::nullopt;
-    if (!uid || !message->is(wire::Type::Unlock) || message->get(Tag::Pin).empty() || (peer.uid != 0 && peer.uid != *uid))
+    if (!uid || (!message->is(wire::Type::Unlock) && !message->is(wire::Type::PinChanged)) || message->get(Tag::Pin).empty() || (peer.uid != 0 && peer.uid != *uid))
         return;
     Waiting &waiting = m_waiting[{line, *uid}];
     if (waiting.pins.size() >= MaxWaiting) {
@@ -66,7 +66,10 @@ void UnlockSocket::receive(int fd, Peer peer, Line line)
         // the newest one is the one that was just typed
         waiting.pins.pop_front();
     }
-    waiting.pins.emplace_back(message->get(Tag::Pin));
+    Pins pins{Secret(message->get(Tag::Pin)), {}};
+    if (const Secret *before = message->find(Tag::OldPin))
+        pins.before = before->clone();
+    waiting.pins.push_back(std::move(pins));
     next();
 }
 
@@ -90,9 +93,9 @@ void UnlockSocket::next()
             continue;
         }
         m_busy = true;
-        Secret pin = std::move(waiting.pins.front());
+        Pins pins = std::move(waiting.pins.front());
         waiting.pins.pop_front();
-        m_attempt(uid, std::move(pin), [this, line = line, uid = uid](bool wrong) {
+        m_attempt(uid, std::move(pins), [this, line = line, uid = uid](bool wrong) {
             m_busy = false;
             if (wrong && line != Root)
                 m_waiting[{line, uid}].pause.setRemainingTime(PauseMs);

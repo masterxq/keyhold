@@ -489,11 +489,11 @@ void Service::answerWallets(uint32_t uid)
 
 UnlockSocket::Attempt Service::unlockAttempt()
 {
-    return [this](uint32_t uid, Secret pin, std::function<void(bool)> done) {
+    return [this](uint32_t uid, UnlockSocket::Pins pins, std::function<void(bool)> done) {
         m_worker.run(
             this,
-            [uid, pin = std::move(pin)](Vault &vault) {
-                return vault.unlock(uid, pin);
+            [uid, pins = std::move(pins)](Vault &vault) {
+                return vault.unlock(uid, pins.pin, pins.before ? &*pins.before : nullptr);
             },
             [done = std::move(done)](const Answer &answer) {
                 done(answer.result == Result::WrongPin);

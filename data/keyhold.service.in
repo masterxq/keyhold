@@ -1,0 +1,51 @@
+[Unit]
+Description=Wallet password and application keys
+Documentation=https://github.com/masterxq/keyhold
+Requires=keyhold.socket
+Wants=keyhold-account.socket keyhold-software.socket
+After=keyhold.socket keyhold-account.socket keyhold-software.socket dbus.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+ExecStart=@CMAKE_INSTALL_FULL_LIBEXECDIR@/keyhold/keyholdd
+Restart=on-failure
+RestartSec=1
+# the open sessions, so that a restart asks nobody for a PIN
+FileDescriptorStoreMax=32
+FileDescriptorStorePreserve=restart
+StateDirectory=keyhold
+StateDirectoryMode=0700
+UMask=0077
+LimitCORE=0
+LimitMEMLOCK=64M
+MemorySwapMax=0
+# to see which program a caller runs
+CapabilityBoundingSet=CAP_SYS_PTRACE
+AmbientCapabilities=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+KeyringMode=private
+
+[Install]
+WantedBy=multi-user.target
+Also=keyhold.socket keyhold-account.socket keyhold-software.socket

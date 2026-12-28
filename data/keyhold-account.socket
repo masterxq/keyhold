@@ -1,0 +1,12 @@
+[Unit]
+Description=Checks and changes of account passwords for keyhold
+
+[Socket]
+ListenSequentialPacket=/run/keyhold/account.sock
+SocketMode=0600
+Accept=yes
+MaxConnections=8
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=sockets.target

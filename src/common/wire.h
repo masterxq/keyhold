@@ -26,6 +26,7 @@ enum class Type : uint16_t {
     FingerEvent = 0x20,
     // pam_keyhold to keyholdd, no reply
     Unlock = 0x100,
+    PinChanged = 0x101, ///< with OldPin where the program that changed it knew it
     // keyholdd to keyhold-account
     AccountState = 0x200,
     AccountCheck = 0x201,

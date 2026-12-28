@@ -71,6 +71,36 @@ bool readPair(const QJsonValue &value, std::optional<crypto::LockedPair> &out)
     return out->valid();
 }
 
+QJsonObject wrapJson(const Wrap &wrap)
+{
+    QJsonObject object{{u"id"_s, QString::fromStdString(wrap.id)},
+                       {u"backend"_s, QString::fromStdString(wrap.backend)},
+                       {u"credential"_s, encode(wrap.credential)},
+                       {u"blob"_s, encode(wrap.blob)}};
+    if (!wrap.pinNote.empty())
+        object[u"pin-note"] = encode(wrap.pinNote);
+    if (wrap.pinUnknown)
+        object[u"pin-unknown"] = true;
+    if (!wrap.nextCredential.empty())
+        object[u"next-credential"] = encode(wrap.nextCredential);
+    return object;
+}
+
+bool readWrap(const QJsonValue &value, std::optional<Wrap> &out)
+{
+    if (value.isUndefined())
+        return true;
+    const QJsonObject object = value.toObject();
+    out = Wrap{object[u"id"].toString().toStdString(),
+               object[u"backend"].toString().toStdString(),
+               decode(object[u"credential"]),
+               decode(object[u"blob"]),
+               decode(object[u"pin-note"]),
+               object[u"pin-unknown"].toBool(),
+               decode(object[u"next-credential"])};
+    return !out->id.empty() && !out->backend.empty() && out->backend.find('/') == std::string::npos;
+}
+
 Bytes contextOf(const std::string &app, const std::string &name)
 {
     // neither part can contain a zero byte
@@ -110,8 +140,6 @@ Bytes serialize(const User &user)
         root[u"pin"] = pairJson(*user.pin);
     if (user.pinNext)
         root[u"pin-next"] = pairJson(*user.pinNext);
-    if (!user.backendPin.empty())
-        root[u"backend-pin"] = encode(user.backendPin);
     QJsonObject wallet;
     if (!user.wallet.empty())
         wallet[u"sealed"] = encode(user.wallet);
@@ -120,12 +148,10 @@ Bytes serialize(const User &user)
     if (user.walletPlain)
         wallet[u"unprotected"] = encode(*user.walletPlain);
     root[u"wallet"] = wallet;
-    if (user.wrap) {
-        root[u"wrap"] = QJsonObject{{u"id"_s, QString::fromStdString(user.wrap->id)},
-                                    {u"backend"_s, QString::fromStdString(user.wrap->backend)},
-                                    {u"credential"_s, encode(user.wrap->credential)},
-                                    {u"blob"_s, encode(user.wrap->blob)}};
-    }
+    if (user.wrap)
+        root[u"wrap"] = wrapJson(*user.wrap);
+    if (user.wrapBefore)
+        root[u"wrap-before"] = wrapJson(*user.wrapBefore);
     if (user.recovery) {
         QJsonObject recovery = costJson(user.recovery->cost, user.recovery->salt);
         recovery[u"public"] = encode(user.recovery->publicKey);
@@ -160,7 +186,6 @@ std::optional<User> parse(View data)
     User user;
     if (!readPair(root[u"pin"], user.pin) || !readPair(root[u"pin-next"], user.pinNext))
         return {};
-    user.backendPin = decode(root[u"backend-pin"]);
     const QJsonObject wallet = root[u"wallet"].toObject();
     user.wallet = decode(wallet[u"sealed"]);
     user.walletRecovery = decode(wallet[u"recovery"]);
@@ -169,13 +194,8 @@ std::optional<User> parse(View data)
     // either a PIN and the sealed password, or the unprotected one and no PIN
     if (user.walletPlain ? (user.pin || !user.wallet.empty()) : (!user.pin || user.wallet.empty()))
         return {};
-    if (root.contains(u"wrap")) {
-        const QJsonObject wrap = root[u"wrap"].toObject();
-        user.wrap = Wrap{wrap[u"id"].toString().toStdString(), wrap[u"backend"].toString().toStdString(),
-                         decode(wrap[u"credential"]), decode(wrap[u"blob"])};
-        if (user.wrap->id.empty() || user.wrap->backend.empty())
-            return {};
-    }
+    if (!readWrap(root[u"wrap"], user.wrap) || !readWrap(root[u"wrap-before"], user.wrapBefore))
+        return {};
     if (root.contains(u"recovery")) {
         const QJsonObject recovery = root[u"recovery"].toObject();
         user.recovery = Recovery{decode(recovery[u"salt"]), costOf(recovery), decode(recovery[u"public"]),

@@ -29,6 +29,13 @@ struct Wrap {
     std::string backend;
     Bytes credential;
     Bytes blob;
+    /// The PIN the credential belongs to, sealed to the pair of the user, when it is not (or may not be) the one of
+    /// the account.
+    Bytes pinNote;
+    /// Nobody knows that PIN any more; it was changed behind our back. Only a finger opens the blob.
+    bool pinUnknown = false;
+    /// With pinUnknown: an enrolment of the present PIN, waiting for a finger to open the blob once.
+    Bytes nextCredential;
 };
 
 struct Recovery {
@@ -46,9 +53,9 @@ struct User {
     Bytes wallet; ///< password, sealed to the pair
     Bytes walletRecovery; ///< and to the recovery key
     std::optional<Secret> walletPlain; ///< instead of both, for an account without a password
-    /// The PIN the backend still knows, sealed to the pair, when it is not (or may not be) the one of the account.
-    Bytes backendPin;
     std::optional<Wrap> wrap;
+    /// The one of the hardware that did not answer when everything was restored to software. Always with a note.
+    std::optional<Wrap> wrapBefore;
     std::optional<Recovery> recovery;
     std::vector<Key> keys;
 

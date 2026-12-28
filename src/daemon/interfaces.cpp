@@ -174,7 +174,7 @@ QVariantMap SettingsAdaptor::GetStatus(const QDBusMessage &message)
                                                   {u"unlocked"_s, status.unlocked},
                                                   {u"recovery-set"_s, status.recoverySet},
                                                   {u"recovery-created"_s, qlonglong(status.recoveryCreated)},
-                                                  {u"problem"_s, status.lost ? u"lost"_s : QString()},
+                                                  {u"problem"_s, status.lost ? u"lost"_s : status.silent ? u"hardware"_s : QString()},
                                                   {u"lost-keys"_s, QVariant::fromValue(lost)},
                                                   {u"backend"_s, QString::fromStdString(status.backend)}}});
             });

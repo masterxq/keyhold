@@ -1,0 +1,10 @@
+[Unit]
+Description=Software backend of keyhold
+
+[Socket]
+ListenSequentialPacket=/run/keyhold/backend/software.sock
+FileDescriptorName=backend
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target

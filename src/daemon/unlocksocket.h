@@ -25,7 +25,11 @@ class UnlockSocket : public QObject
     Q_OBJECT
 public:
     /// The attempt: check the PIN of the user and call back with whether it was wrong.
-    using Attempt = std::function<void(uint32_t uid, Secret pin, std::function<void(bool wrong)> done)>;
+    struct Pins {
+        Secret pin;
+        std::optional<Secret> before; ///< of a PIN that was just changed
+    };
+    using Attempt = std::function<void(uint32_t uid, Pins pins, std::function<void(bool wrong)> done)>;
     using IsLockScreen = std::function<bool(const Peer &peer, int fd)>;
 
     UnlockSocket(Fd listener, IsLockScreen isLockScreen, Attempt attempt, QObject *parent = nullptr);
@@ -37,7 +41,7 @@ public:
 private:
     enum Line { Root, LockScreen, Others };
     struct Waiting {
-        std::deque<Secret> pins;
+        std::deque<Pins> pins;
         QDeadlineTimer pause{0};
     };
 

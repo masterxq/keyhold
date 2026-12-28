@@ -27,6 +27,7 @@ namespace
 constexpr time_t RecoveryDraftSeconds = 15 * 60;
 constexpr size_t AppKeySize = 32;
 constexpr size_t MaxPin = 512;
+constexpr char Fallback[] = "software"; ///< the backend every machine has
 
 Answer answerOf(const backend::Outcome &outcome)
 {
@@ -140,6 +141,15 @@ Answer Vault::verify(uint32_t uid, const Secret &pin)
     }
 }
 
+// Changes nothing when a PIN is noted already: that is the one the backend knows.
+void Vault::notePin(User &user, const KeyPair &pair, const Secret &pin)
+{
+    if (user.wrap && user.wrap->pinNote.empty() && !user.wrap->pinUnknown)
+        user.wrap->pinNote = crypto::seal(pair.publicKey, pin);
+    if (user.wrap)
+        user.wrap->nextCredential.clear();
+}
+
 void Vault::resealWallet(User &user, const Secret &password, View publicKey)
 {
     user.wallet = crypto::seal(publicKey, password);
@@ -175,6 +185,23 @@ Answer Vault::openStore(uint32_t uid, const Secret &pin, User &user, std::option
         user.pinNext.reset();
         m_directory.save(uid, user, Previous::Drop);
     }
+    if (!pair && !session.wallet.empty()) {
+        // The PIN was changed behind our back, but the wallet is open. The backend keeps the PIN before, which nobody
+        // can tell it; see settleBackend().
+        qCInfo(lcVault) << "the PIN of user" << uid << "was changed elsewhere";
+        pair = KeyPair::random();
+        user.pin = LockedPair::lock(*pair, pin);
+        user.pinNext.reset();
+        if (user.wrap) {
+            user.wrap->pinNote.clear();
+            user.wrap->pinUnknown = true;
+            user.wrap->nextCredential.clear();
+        }
+        user.wrapBefore.reset();
+        resealWallet(user, session.wallet, pair->publicKey);
+        m_directory.save(uid, user, Previous::Drop);
+        return {};
+    }
     if (!pair)
         return {Result::WrongPin};
     auto password = crypto::open(*pair, user.wallet);
@@ -186,28 +213,33 @@ Answer Vault::openStore(uint32_t uid, const Secret &pin, User &user, std::option
 
 // ---- the backend
 
+Answer Vault::open(const store::Wrap &wrap, const Secret &pin, Secret &wrappingKey) const
+{
+    Client client = this->client(wrap.backend);
+    uint32_t operation = 0;
+    backend::Outcome outcome{client.begin(wrap.blob, operation)};
+    if (outcome.status == BackendStatus::Ok)
+        outcome = client.authorizePin(operation, wrap.credential, pin);
+    if (outcome.status == BackendStatus::Ok)
+        outcome.status = client.finish(operation, wrappingKey);
+    return answerOf(outcome);
+}
+
 Answer Vault::openWrap(uint32_t uid, const User &user, const Secret &pin, Secret &wrappingKey)
 {
     if (!user.wrap)
         return {Result::Unavailable};
-    Client client = this->client(user.wrap->backend);
-    uint32_t operation = 0;
-    backend::Outcome outcome{client.begin(user.wrap->blob, operation)};
-    if (outcome.status == BackendStatus::Ok)
-        outcome = client.authorizePin(operation, user.wrap->credential, pin);
-    if (outcome.status == BackendStatus::Ok)
-        outcome.status = client.finish(operation, wrappingKey);
-    const Answer answer = answerOf(outcome);
+    const Answer answer = open(*user.wrap, pin, wrappingKey);
     if (answer.ok() || answer.result == Result::KeyLost)
         sessionOf(uid).wrapLost = !answer.ok();
     return answer;
 }
 
-// Makes a new enrolment with the configured backend. With a wrapping key it moves there, without there is a new one.
-Answer Vault::newWrap(User &user, const Secret &pin, Secret &wrappingKey)
+// Makes a new enrolment with a backend. With a wrapping key it moves there, without there is a new one.
+Answer Vault::newWrap(User &user, const std::string &backend, const Secret &pin, Secret &wrappingKey)
 {
     store::Wrap wrap;
-    wrap.backend = m_settings.backend;
+    wrap.backend = backend;
     if (wrappingKey.empty()) {
         wrappingKey = Secret::random(crypto::KeySize);
         wrap.id = hex(crypto::randomBytes(8));
@@ -215,14 +247,37 @@ Answer Vault::newWrap(User &user, const Secret &pin, Secret &wrappingKey)
         wrap.id = user.wrap->id;
     }
     Client client = this->client(wrap.backend);
-    if (const auto outcome = client.enrollPin(pin, {}, nullptr, wrap.credential); outcome.status != BackendStatus::Ok)
+    if (client.enrollPin(pin, {}, nullptr, wrap.credential).status != BackendStatus::Ok)
         return {Result::Unavailable};
     CRASH_POINT("backend-enrolled");
     if (client.seal(Method::Pin, wrap.credential, wrappingKey, wrap.blob) != BackendStatus::Ok)
         return {Result::Unavailable};
     user.wrap = std::move(wrap);
-    user.backendPin.clear();
     return {};
+}
+
+bool Vault::settlePin(store::Wrap &wrap, const KeyPair &pair, const Secret &pin) const
+{
+    if (wrap.pinNote.empty())
+        return true;
+    const auto old = crypto::open(pair, wrap.pinNote);
+    if (old && !old->equals(pin)) {
+        Client client = this->client(wrap.backend);
+        Bytes credential;
+        const auto outcome = client.enrollPin(pin, wrap.credential, &*old, credential);
+        if (outcome.status == BackendStatus::WrongPin) {
+            // must not happen; asking again would only use up tries
+            wrap.pinUnknown = true;
+        } else if (outcome.status != BackendStatus::Ok) {
+            qCWarning(lcVault) << "backend" << wrap.backend.c_str() << "keeps the PIN before for now:" << wire::name(outcome.status);
+            return false;
+        } else {
+            CRASH_POINT("backend-enrolled");
+            wrap.credential = std::move(credential);
+        }
+    }
+    wrap.pinNote.clear();
+    return true;
 }
 
 void Vault::sealFinger(uint32_t uid, const User &user, const Secret &wrappingKey)
@@ -235,40 +290,82 @@ void Vault::sealFinger(uint32_t uid, const User &user, const Secret &wrappingKey
     sessionOf(uid).fingerBlob = std::move(blob);
 }
 
+// Another backend was configured since, or the hardware is back that was given up for software.
+void Vault::moveBackend(uint32_t uid, User &user, const KeyPair &pair, const Secret &pin, const Secret &wrappingKey)
+{
+    backend::Capabilities capabilities;
+    if (client(m_settings.backend).capabilities(capabilities) != BackendStatus::Ok || capabilities.pin == backend::Level::None)
+        return;
+    const std::string from = user.wrap->backend;
+    if (user.wrapBefore && user.wrapBefore->backend == m_settings.backend) {
+        // Its own wrapping key first: it also opens the keys that could not be restored
+        store::Wrap before = *user.wrapBefore;
+        Secret beforeKey;
+        Answer answer{Result::Unavailable};
+        if (settlePin(before, pair, pin))
+            answer = before.pinUnknown ? Answer{Result::WrongPin} : open(before, pin, beforeKey);
+        if (answer.ok()) {
+            for (store::Key &key : user.keys) {
+                if (key.wrapId != user.wrap->id)
+                    continue;
+                const auto secret = store::openKey(wrappingKey, key);
+                if (!secret)
+                    return;
+                key.box = store::boxKey(beforeKey, key.app, key.name, *secret);
+                key.wrapId = before.id;
+            }
+            user.wrap = std::move(before);
+            user.wrapBefore.reset();
+            m_directory.save(uid, user, Previous::Drop);
+            qCInfo(lcVault) << "application keys are back in backend" << m_settings.backend.c_str();
+            return;
+        }
+        if (answer.result != Result::KeyLost && answer.result != Result::WrongPin)
+            return; // the next PIN tries again
+        user.wrapBefore.reset();
+    }
+    Secret same = wrappingKey.clone();
+    if (newWrap(user, m_settings.backend, pin, same).ok()) {
+        m_directory.save(uid, user, Previous::Drop);
+        qCInfo(lcVault) << "application keys moved from backend" << from.c_str() << "to" << m_settings.backend.c_str();
+    }
+}
+
 void Vault::settleBackend(uint32_t uid, User &user, const KeyPair &pair, const Secret &pin)
 {
     Session &session = sessionOf(uid);
-    if (!user.backendPin.empty()) {
-        const auto old = crypto::open(pair, user.backendPin);
-        if (user.wrap && old && !old->equals(pin)) {
-            Client client = this->client(user.wrap->backend);
-            Bytes credential;
-            const auto outcome = client.enrollPin(pin, user.wrap->credential, &*old, credential);
-            if (outcome.status != BackendStatus::Ok) {
-                qCWarning(lcVault) << "backend keeps the PIN before for now:" << wire::name(outcome.status);
-                return;
-            }
-            CRASH_POINT("backend-enrolled");
-            user.wrap->credential = std::move(credential);
-        }
-        user.backendPin.clear();
+    if (user.wrap && !user.wrap->pinNote.empty()) {
+        if (!settlePin(*user.wrap, pair, pin))
+            return;
         m_directory.save(uid, user, Previous::Drop);
+    }
+    if (user.wrap && user.wrap->pinUnknown && !user.keys.empty()) {
+        // Only a finger gets at the key now. This PIN is enrolled already, so that one finger is all it takes.
+        if (user.wrap->nextCredential.empty()) {
+            Client client = this->client(user.wrap->backend);
+            if (client.enrollPin(pin, {}, nullptr, user.wrap->nextCredential).status == BackendStatus::Ok) {
+                CRASH_POINT("backend-enrolled");
+                m_directory.save(uid, user, Previous::Keep);
+            }
+        }
+        return;
     }
 
     Secret wrappingKey;
-    Answer answer = user.wrap ? openWrap(uid, user, pin, wrappingKey) : Answer{Result::KeyLost};
+    Answer answer = user.wrap && !user.wrap->pinUnknown ? openWrap(uid, user, pin, wrappingKey) : Answer{Result::KeyLost};
+    if (answer.result == Result::WrongPin) {
+        user.wrap->pinUnknown = true;
+        m_directory.save(uid, user, Previous::Keep);
+        if (user.keys.empty())
+            answer = {Result::KeyLost};
+    }
     if (answer.result == Result::KeyLost && user.keys.empty()) {
         // nothing depends on it
         wrappingKey = {};
-        answer = newWrap(user, pin, wrappingKey);
+        answer = newWrap(user, m_settings.backend, pin, wrappingKey);
         if (answer.ok() && !m_directory.save(uid, user, Previous::Keep))
             answer = {Result::Unavailable};
         session.wrapLost = false;
-    } else if (answer.ok() && user.wrap->backend != m_settings.backend) {
-        // another backend was configured since
-        const std::string before = user.wrap->backend;
-        if (newWrap(user, pin, wrappingKey).ok() && m_directory.save(uid, user, Previous::Keep))
-            qCInfo(lcVault) << "application keys moved from backend" << before.c_str() << "to" << m_settings.backend.c_str();
     }
     if (!answer.ok()) {
         qCWarning(lcVault) << "application keys are not available:"
@@ -276,13 +373,26 @@ void Vault::settleBackend(uint32_t uid, User &user, const KeyPair &pair, const S
         session.fingerBlob.clear();
         return;
     }
+    if (user.wrap->backend != m_settings.backend) {
+        const std::string before = user.wrap->id;
+        moveBackend(uid, user, pair, pin, wrappingKey);
+        if (user.wrap->id != before && !openWrap(uid, user, pin, wrappingKey).ok())
+            return;
+    }
     session.settled = true;
     sealFinger(uid, user, wrappingKey);
 }
 
+// Nothing is left to do for the backend that needs a PIN.
+bool Vault::settled(const User &user) const
+{
+    return user.pin && !user.pinNext && user.wrap && user.wrap->pinNote.empty() && !user.wrap->pinUnknown
+        && user.wrap->backend == m_settings.backend;
+}
+
 // ---- unlocking
 
-Answer Vault::unlock(uint32_t uid, const Secret &pin)
+Answer Vault::unlock(uint32_t uid, const Secret &pin, const Secret *before)
 {
     if (!usablePin(pin))
         return {Result::WrongPin};
@@ -296,13 +406,21 @@ Answer Vault::unlock(uint32_t uid, const Secret &pin)
     }
     User user;
     std::optional<KeyPair> pair;
+    if (before && !before->equals(pin) && m_directory.load(uid, user) == Load::Ok && user.pin && !user.pin->unlock(pin)
+        && (pair = user.pin->unlock(*before))) {
+        // changed by another program, which told us
+        user.pin = LockedPair::lock(*pair, pin);
+        user.pinNext.reset();
+        notePin(user, *pair, *before);
+        m_directory.save(uid, user, Previous::Drop);
+    }
     const Answer answer = openStore(uid, pin, user, pair);
     if (!answer.ok())
         return answer;
     if (m_settings.walletOpened)
         m_settings.walletOpened(uid);
     const Session &session = sessionOf(uid);
-    if (session.settled && user.backendPin.empty() && user.wrap && user.wrap->backend == m_settings.backend) {
+    if (session.settled && settled(user)) {
         // later unlocks have nothing to do unless there is a finger that could be ready and is not
         Client client = this->client(user.wrap->backend);
         backend::Capabilities capabilities;
@@ -477,6 +595,16 @@ Answer Vault::approveWithFinger(uint32_t uid, const KeyRequest &request, const S
     User user;
     if (m_directory.load(uid, user) != Load::Ok || !user.wrap)
         return {Result::Unavailable};
+    if (user.wrap->pinUnknown && !user.wrap->nextCredential.empty()) {
+        // the finger stands in for the PIN nobody could tell the backend; from now on the present one works
+        Bytes blob;
+        if (client(user.wrap->backend).seal(Method::Pin, user.wrap->nextCredential, wrappingKey, blob) == BackendStatus::Ok) {
+            user.wrap->blob = std::move(blob);
+            user.wrap->credential = std::exchange(user.wrap->nextCredential, {});
+            user.wrap->pinUnknown = false;
+            m_directory.save(uid, user, Previous::Keep);
+        }
+    }
     return perform(uid, user, request, wrappingKey, key);
 }
 
@@ -491,7 +619,7 @@ Answer Vault::approveWithPin(uint32_t uid, const KeyRequest &request, const Secr
 
     // Something is due before the backend knows this PIN and has the key: that takes the account's word for it.
     // Otherwise the backend is the judge, with its own waiting times.
-    if (load == Load::None || user.walletPlain || user.pinNext || !user.backendPin.empty() || !user.wrap || session.wrapLost) {
+    if (!settled(user) || session.wrapLost) {
         if (const Answer answer = verify(uid, pin); !answer.ok())
             return answer;
         if (const Answer answer = openStore(uid, pin, user, pair); !answer.ok())
@@ -500,9 +628,9 @@ Answer Vault::approveWithPin(uint32_t uid, const KeyRequest &request, const Secr
         const store::Key *entry = user.find(request.app, request.name);
         if (request.action == KeyRequest::Delete && entry && isLost(uid, user, *entry))
             return perform(uid, user, request, {}, key);
-        if (request.action == KeyRequest::Create && session.wrapLost && user.backendPin.empty()) {
+        if (request.action == KeyRequest::Create && session.wrapLost) {
             Secret wrappingKey;
-            if (!m_directory.archive(uid) || !newWrap(user, pin, wrappingKey).ok())
+            if (!m_directory.archive(uid) || !newWrap(user, m_settings.backend, pin, wrappingKey).ok())
                 return {Result::Unavailable};
             // from here on the other keys are lost because their wrapping key is another one
             session.wrapLost = false;
@@ -511,7 +639,8 @@ Answer Vault::approveWithPin(uint32_t uid, const KeyRequest &request, const Secr
                 sealFinger(uid, user, wrappingKey);
             return answer;
         }
-        if (!user.backendPin.empty())
+        // the PIN is right, but the backend cannot be made to agree now
+        if (!user.wrap || !user.wrap->pinNote.empty() || user.wrap->pinUnknown)
             return {Result::Unavailable};
     }
 
@@ -566,14 +695,6 @@ void Vault::list(uint32_t uid, const std::string &app, const std::function<void(
 
 // ---- settings
 
-bool Vault::Status::operator==(const Status &other) const
-{
-    return pinSet == other.pinSet && unlocked == other.unlocked && recoverySet == other.recoverySet
-        && recoveryCreated == other.recoveryCreated && lost == other.lost && lostKeys == other.lostKeys
-        && backend == other.backend && capabilities.pin == other.capabilities.pin
-        && capabilities.finger == other.capabilities.finger && capabilities.fingerState == other.capabilities.fingerState;
-}
-
 Vault::Status Vault::status(uint32_t uid)
 {
     Status status;
@@ -594,7 +715,7 @@ Vault::Status Vault::status(uint32_t uid)
     status.lost = status.lost || !status.lostKeys.empty();
     if (user.wrap)
         status.backend = user.wrap->backend;
-    client(status.backend).capabilities(status.capabilities);
+    status.silent = client(status.backend).capabilities(status.capabilities) != BackendStatus::Ok && !user.keys.empty();
     return status;
 }
 
@@ -615,18 +736,15 @@ Answer Vault::changePin(uint32_t uid, const Secret &old, const Secret &pin)
 
     // Both PINs open the store while the account changes. The PIN the backend knows is noted for the case that it
     // does not answer afterwards; the note opens with any later PIN, as those only wrap the same pair again.
-    const bool noted = user.wrap && user.backendPin.empty();
     user.pinNext = LockedPair::lock(*pair, pin);
-    if (noted)
-        user.backendPin = crypto::seal(pair->publicKey, old);
+    notePin(user, *pair, old);
     if (!m_directory.save(uid, user, Previous::Drop))
         return {Result::Unavailable};
     CRASH_POINT("pin-prepared");
     if (m_account.change(uid, old, pin) != BackendStatus::Ok && m_account.check(uid, pin) != BackendStatus::Ok) {
         if (m_account.check(uid, old) == BackendStatus::Ok) {
+            // the note does no harm: it says what is true
             user.pinNext.reset();
-            if (noted)
-                user.backendPin.clear();
             m_directory.save(uid, user, Previous::Drop);
         }
         // else nobody knows; the next PIN will tell
@@ -737,7 +855,13 @@ Answer Vault::restore(uint32_t uid, const Secret &typedCode, const Secret &pin, 
         pair = KeyPair::random();
         user.pin = LockedPair::lock(*pair, pin);
         user.pinNext.reset();
-        user.backendPin.clear(); // sealed to the pair that is gone
+        if (user.wrap) {
+            // sealed to the pair that is gone
+            user.wrap->pinNote.clear();
+            user.wrap->pinUnknown = true;
+            user.wrap->nextCredential.clear();
+        }
+        user.wrapBefore.reset();
         resealWallet(user, *password, pair->publicKey);
         if (!m_directory.save(uid, user, Previous::Drop))
             return {Result::Unavailable};
@@ -753,11 +877,23 @@ Answer Vault::restore(uint32_t uid, const Secret &typedCode, const Secret &pin, 
 
     settleBackend(uid, user, *pair, pin);
     Secret wrappingKey;
-    Answer answer = openWrap(uid, user, pin, wrappingKey);
+    Answer answer = user.wrap && user.wrap->pinUnknown ? Answer{Result::WrongPin} : openWrap(uid, user, pin, wrappingKey);
     if (answer.result == Result::KeyLost || answer.result == Result::WrongPin) {
-        // never because of a backend that merely does not answer: that would give up keys that are fine
         wrappingKey = {};
-        answer = newWrap(user, pin, wrappingKey);
+        answer = newWrap(user, m_settings.backend, pin, wrappingKey);
+    }
+    if (answer.result == Result::Unavailable && (!user.wrap || user.wrap->backend != Fallback)) {
+        // The user wants his keys now, and the hardware does not answer. What it holds is kept for the day it does.
+        const std::optional<store::Wrap> before = user.wrap;
+        wrappingKey = {};
+        answer = newWrap(user, Fallback, pin, wrappingKey);
+        if (answer.ok() && before && !before->pinUnknown) {
+            user.wrapBefore = before;
+            if (user.wrapBefore->pinNote.empty())
+                user.wrapBefore->pinNote = crypto::seal(pair->publicKey, pin);
+        }
+        if (answer.ok())
+            qCWarning(lcVault) << "application keys restored to software, as the hardware does not answer";
     }
     for (store::Key &key : user.keys) {
         if (answer.ok() && key.wrapId == user.wrap->id)
@@ -771,8 +907,10 @@ Answer Vault::restore(uint32_t uid, const Secret &typedCode, const Secret &pin, 
         key.wrapId = user.wrap->id;
         ++restored.keys;
     }
+    if (answer.result == Result::LockedOut)
+        return answer;
     if (!answer.ok())
-        return {}; // the wallet is back; the keys stay in the store for the next try
+        return {}; // the wallet is back; the keys stay as they are for the next try
     if (!m_directory.save(uid, user, Previous::Drop))
         return {Result::Unavailable};
     session.wrapLost = false;
@@ -794,19 +932,25 @@ Answer Vault::startOver(uint32_t uid, const Secret &pin)
         pair = KeyPair::random();
         user.pin = LockedPair::lock(*pair, pin);
         user.pinNext.reset();
-        user.backendPin.clear();
+        if (user.wrap)
+            user.wrap->pinUnknown = true;
         resealWallet(user, password, pair->publicKey);
         session.wallet = std::move(password);
     }
     Secret wrappingKey;
-    const Result result = openWrap(uid, user, pin, wrappingKey).result;
-    if (result == Result::KeyLost || result == Result::WrongPin) {
+    const bool settledPin = !user.wrap || settlePin(*user.wrap, *pair, pin);
+    const Result result = user.wrap && user.wrap->pinUnknown ? Result::WrongPin
+        : settledPin                                         ? openWrap(uid, user, pin, wrappingKey).result
+                                                             : Result::Unavailable;
+    // not a key that a finger still opens
+    if (result == Result::KeyLost || (result == Result::WrongPin && session.fingerBlob.empty())) {
         user.keys.clear();
         user.wrap.reset();
     }
     std::erase_if(user.keys, [&](const store::Key &key) {
         return isLost(uid, user, key);
     });
+    user.wrapBefore.reset();
     if (!m_directory.save(uid, user, Previous::Drop))
         return {Result::Unavailable};
     session.wrapLost = false;

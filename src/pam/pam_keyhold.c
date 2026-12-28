@@ -2,9 +2,11 @@
 // pam_keyhold: hands the PIN over to keyhold after another module accepted it. Always answers PAM_IGNORE, never asks
 // anything, never waits for an answer, and gives up after a fraction of a second when nobody takes the message.
 //
-//   auth optional pam_keyhold.so [socket=PATH] [debug]
+//   auth     optional pam_keyhold.so [socket=PATH] [debug]
+//   password optional pam_keyhold.so [socket=PATH] [debug]
 //
-// It belongs behind the module that checks the password. The login is done as the user in some programs (the lock
+// It belongs behind the module that checks or changes the password. After a change it hands over the new PIN and, where
+// the program knows it, the one before, so that a change with passwd leaves everything open. The login is done as the user in some programs (the lock
 // screen), so keyhold checks the PIN itself.
 #include <errno.h>
 #include <poll.h>
@@ -26,7 +28,9 @@
 #define MAX_PIN 512
 
 // the format of src/common/wire.h
-enum { HEADER = 12, FIELD = 8, TYPE_UNLOCK = 0x100, TAG_USER = 8, TAG_PIN = 16 };
+enum { HEADER = 12, FIELD = 8, TYPE_UNLOCK = 0x100, TYPE_CHANGED = 0x101, TAG_USER = 8, TAG_PIN = 16, TAG_OLD_PIN = 17 };
+
+enum { MAX_MESSAGE = HEADER + FIELD + 4 + 2 * (FIELD + MAX_PIN) };
 
 static void put(unsigned char *to, uint32_t value, int size)
 {
@@ -34,21 +38,29 @@ static void put(unsigned char *to, uint32_t value, int size)
 		to[i] = (unsigned char)(value >> (8 * i));
 }
 
-static size_t encode(unsigned char *out, uid_t uid, const char *pin, size_t size)
+static unsigned char *add(unsigned char *to, int tag, const void *value, size_t size)
 {
-	memset(out, 0, HEADER + FIELD + 4 + FIELD);
+	put(to, (uint32_t)tag, 2);
+	put(to + 2, 0, 2);
+	put(to + 4, (uint32_t)size, 4);
+	memcpy(to + FIELD, value, size);
+	return to + FIELD + size;
+}
+
+static size_t encode(unsigned char *out, uid_t uid, const char *pin, const char *old)
+{
+	unsigned char user[4];
+	unsigned char *at = out + HEADER;
+
+	memset(out, 0, HEADER);
 	memcpy(out, "KH\1", 3);
-	put(out + 4, TYPE_UNLOCK, 2);
-	put(out + 6, 2, 2);
-	out += HEADER;
-	put(out, TAG_USER, 2);
-	put(out + 4, 4, 4);
-	put(out + FIELD, uid, 4);
-	out += FIELD + 4;
-	put(out, TAG_PIN, 2);
-	put(out + 4, (uint32_t)size, 4);
-	memcpy(out + FIELD, pin, size);
-	return HEADER + FIELD + 4 + FIELD + size;
+	put(user, uid, 4);
+	at = add(at, TAG_USER, user, sizeof user);
+	at = add(at, TAG_PIN, pin, strlen(pin));
+	if (old)
+		at = add(at, TAG_OLD_PIN, old, strlen(old));
+	put(out + 6, old ? 3 : 2, 2);
+	return (size_t)(at - out);
 }
 
 static int hand_over(const char *path, const unsigned char *message, size_t size)
@@ -79,18 +91,27 @@ static int hand_over(const char *path, const unsigned char *message, size_t size
 	return result;
 }
 
-int pam_sm_authenticate(pam_handle_t *pam, int flags, int argc, const char **argv)
+// null: there is none, or none that is worth sending
+static const char *password(pam_handle_t *pam, int item)
+{
+	const void *text = NULL;
+
+	if (pam_get_item(pam, item, &text) != PAM_SUCCESS || !text || !*(const char *)text
+	    || strnlen(text, MAX_PIN + 1) > MAX_PIN)
+		return NULL;
+	return text;
+}
+
+static int run(pam_handle_t *pam, int type, int argc, const char **argv)
 {
 	const char *path = DEFAULT_SOCKET;
 	const char *user = NULL;
-	const void *pin = NULL;
-	unsigned char message[HEADER + FIELD + 4 + FIELD + MAX_PIN];
+	unsigned char message[MAX_MESSAGE];
 	struct passwd entry;
 	struct passwd *found = NULL;
 	char buffer[4096];
 	int debug = 0;
 
-	(void)flags;
 	for (int i = 0; i < argc; ++i) {
 		if (!strncmp(argv[i], "socket=", 7))
 			path = argv[i] + 7;
@@ -98,20 +119,31 @@ int pam_sm_authenticate(pam_handle_t *pam, int flags, int argc, const char **arg
 			debug = 1;
 	}
 	// no PIN: the login went another way, such as a finger
-	if (pam_get_item(pam, PAM_AUTHTOK, &pin) != PAM_SUCCESS || !pin || !*(const char *)pin)
-		return PAM_IGNORE;
-	const size_t size = strnlen(pin, MAX_PIN + 1);
-	if (size > MAX_PIN || pam_get_item(pam, PAM_USER, (const void **)&user) != PAM_SUCCESS || !user
+	const char *pin = password(pam, PAM_AUTHTOK);
+	if (!pin || pam_get_item(pam, PAM_USER, (const void **)&user) != PAM_SUCCESS || !user
 	    || getpwnam_r(user, &entry, buffer, sizeof buffer, &found) != 0 || !found)
 		return PAM_IGNORE;
 
-	const size_t length = encode(message, found->pw_uid, pin, size);
+	const size_t length = encode(message, found->pw_uid, pin, type == TYPE_CHANGED ? password(pam, PAM_OLDAUTHTOK) : NULL);
+	put(message + 4, (uint32_t)type, 2);
 	const int result = hand_over(path, message, length);
 	const int error = errno;
 	explicit_bzero(message, sizeof message);
 	if (result != 0 && debug)
 		pam_syslog(pam, LOG_DEBUG, "keyhold does not take the PIN: %s", strerror(error));
 	return PAM_IGNORE;
+}
+
+int pam_sm_authenticate(pam_handle_t *pam, int flags, int argc, const char **argv)
+{
+	(void)flags;
+	return run(pam, TYPE_UNLOCK, argc, argv);
+}
+
+int pam_sm_chauthtok(pam_handle_t *pam, int flags, int argc, const char **argv)
+{
+	// asked twice; the first time nothing has changed yet
+	return flags & PAM_UPDATE_AUTHTOK ? run(pam, TYPE_CHANGED, argc, argv) : PAM_IGNORE;
 }
 
 int pam_sm_setcred(pam_handle_t *pam, int flags, int argc, const char **argv)

@@ -67,7 +67,8 @@ public:
     // ---- unlocking
 
     /// A PIN that was typed somewhere; checked against the account first, whoever sent it.
-    Answer unlock(uint32_t uid, const Secret &pin);
+    /// The one before is there when the PIN was just changed through PAM.
+    Answer unlock(uint32_t uid, const Secret &pin, const Secret *before = nullptr);
     /// Ok, Waiting (seconds: ask again then, the account did not answer), NotSetUp (had a PIN, has none now) or Unavailable.
     Answer walletPassword(uint32_t uid, Secret &password);
     bool unlocked(uint32_t uid) const;
@@ -105,10 +106,10 @@ public:
         bool recoverySet = false;
         int64_t recoveryCreated = 0;
         bool lost = false;
+        bool silent = false; ///< there are keys, but their backend does not answer
         std::vector<std::pair<std::string, std::string>> lostKeys;
         std::string backend;
         backend::Capabilities capabilities;
-        bool operator==(const Status &other) const;
     };
     Status status(uint32_t uid);
 
@@ -146,11 +147,17 @@ private:
     /// now is done at the next PIN.
     void settleBackend(uint32_t uid, User &user, const crypto::KeyPair &pair, const Secret &pin);
     Answer openWrap(uint32_t uid, const User &user, const Secret &pin, Secret &wrappingKey);
-    Answer newWrap(User &user, const Secret &pin, Secret &wrappingKey);
+    Answer open(const store::Wrap &wrap, const Secret &pin, Secret &wrappingKey) const;
+    Answer newWrap(User &user, const std::string &backend, const Secret &pin, Secret &wrappingKey);
+    /// Brings the credential to the present PIN where the one before is noted. False: not now.
+    bool settlePin(store::Wrap &wrap, const crypto::KeyPair &pair, const Secret &pin) const;
+    void moveBackend(uint32_t uid, User &user, const crypto::KeyPair &pair, const Secret &pin, const Secret &wrappingKey);
+    bool settled(const User &user) const;
     void sealFinger(uint32_t uid, const User &user, const Secret &wrappingKey);
     Answer perform(uint32_t uid, User &user, const KeyRequest &request, const Secret &wrappingKey, Secret &key);
     Answer check(uint32_t uid, const User &user, const KeyRequest &request);
     bool isLost(uint32_t uid, const User &user, const store::Key &key);
+    static void notePin(User &user, const crypto::KeyPair &pair, const Secret &pin);
     void resealWallet(User &user, const Secret &password, View publicKey);
     backend::Client client(const std::string &backend) const;
 

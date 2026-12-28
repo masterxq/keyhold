@@ -1,4 +1,4 @@
-# keyhold interfaces (draft 2)
+# keyhold interfaces (draft 3)
 
 Contract between the parts. Anything here can be challenged; it changes only after the change is agreed.
 
@@ -6,7 +6,7 @@ Contract between the parts. Anything here can be challenged; it changes only aft
 
 | Part | Runs as | Talks to |
 |---|---|---|
-| `keyholdd` | root, no network, read-only system, system service `keyhold.service` | all below |
+| `keyholdd` | root, one capability (to see which program a caller runs), no network, read-only system; `keyhold.service` | all below |
 | `keyhold-account` | root, socket activated, the only part that may write `/etc`; checks and changes the account password through PAM | keyholdd only, unix socket |
 | backend (`software`, `simulator`, `android-tee`, ...) | own process | keyholdd only, unix socket |
 | `pam_keyhold.so` | inside the PAM client (may be the user) | `/run/keyhold/unlock.sock` |
@@ -76,12 +76,16 @@ When the application leaves the foreground the agent calls `CancelPrompt`. One p
 
 ## First unlock and wallet
 
-- `pam_keyhold` hands over the PIN after the existing check accepted it (auth), and, if open 1 is agreed, old and new PIN after a change through PAM
-  (password). It never changes the result and returns within 1 s, also if keyholdd hangs or is missing.
+- `pam_keyhold` hands over the PIN after the existing check accepted it. It never changes the result and returns within 1 s, also if keyholdd hangs or is missing.
 - keyholdd does not believe the sender: a PIN from the unlock socket counts only after keyholdd checked it against the account
   itself. It reaches the backend only after that, so no program of the user can use up tries of the hardware.
+- PINs from the unlock socket are looked at one after the other, and a wrong one is followed by a pause of 2 s, so guessing
+  is no faster than at the login. The lock screens (`Unlockers=`) have a line of their own with pauses of its own, which
+  comes first; only root waits for nothing. A program sending wrong PINs does not hold up the real one.
 - `io.github.masterxq.Keyhold1.Wallet`: `GetPassword() -> h`, only for the executables in `Wallets=`. The call waits until the
   first unlock. ksecretd asks again after its own restart or one of keyholdd; nothing has to be pushed.
+- If the user has no wallet yet, the patched ksecretd reports the default collection as existing and locked from the start and
+  creates it after the first PIN. Without keyhold installed it behaves as upstream.
 - An account without a usable password never unlocks. Its wallet password is made at the first request, stored unwrapped in
   the root-only store and answered at once. The first PIN wraps it and removes the unwrapped copy. Application keys answer
   `NotSetUp` on such an account.
@@ -93,14 +97,14 @@ Every call checks a PIN itself, so any program of the user may call.
 
 | Member | Meaning |
 |---|---|
-| `GetStatus() -> a{sv}`, signal `StatusChanged()` | `pin-set`, `unlocked` (b); `recovery-set` (b), `recovery-created` (x); `problem` (s): empty, `previous-pin` (PIN changed elsewhere) or `lost` (offer recovery); `lost-keys` (a(ss) app id, key); `backend` (s) |
-| `ChangePin(h old, h new)` | account password, wallet and backend together, all or nothing. After a crash at any point everything opens with the PIN the account accepts, without a question |
+| `GetStatus() -> a{sv}`, signal `StatusChanged()` | `pin-set`, `unlocked` (b); `recovery-set` (b), `recovery-created` (x); `problem` (s): empty, `lost` (offer recovery), `hardware` (there are keys, but the backend does not answer: offer to wait or to recover) or, if open 1 is agreed, `previous-pin`; `lost-keys` (a(ss) app id, key); `backend` (s) |
+| `ChangePin(h old, h new)` | account password, wallet and backend together, all or nothing. After a crash at any point everything opens with the PIN the account accepts, without a question. Works while the backend is silent: it follows at a later PIN, also after several changes |
 | `BeginRecovery(h pin) -> h` | a new code. The old one stays valid until the confirmation |
 | `ConfirmRecovery(u group, h text)` | group 0 to 3 typed back; stores it and ends the old one |
 | `CancelRecovery()` | |
 | `CheckCode(h code) -> b` | typing errors only |
-| `Restore(h code, h pin) -> a{sv}` | `wallet` (b), `restored` (u), `not-restored` (u) |
-| `UsePreviousPin(h previous, h pin)` | solves `previous-pin` |
+| `Restore(h code, h pin) -> a{sv}` | `wallet` (b), `restored` (u), `not-restored` (u). If the hardware does not answer, the keys go to the software backend and `GetCapabilities` says `software`; at the first PIN after it answers again they move back, together with those that could not be restored |
+| `UsePreviousPin(h previous, h pin)` | open 1, not there yet |
 | `StartOver(h pin)` | gives up what is lost; the old store is kept beside the new one |
 
 Errors: those above and `WrongPin`, `LockedOut` (message: seconds), `BadCode` (typing error), `WrongCode`.
@@ -138,8 +142,7 @@ part is stored. Every recoverable secret is also sealed to it. The store format 
 
 ## Open, not decided yet
 
-1. **PIN changed outside of the settings** (`passwd`, root). Proposed: `pam_keyhold` also in the password stack; silent repair
-   while the wallet is open; the key-encryption key repairs itself when a finger opens it; the prompt state, the problem and
-   the call named `previous-pin` / `UsePreviousPin` only when nothing else works and the user needs the key right then.
-2. **Hardware gone for good.** Proposed: `Restore` puts the keys into the software backend if the configured one does not
-   answer, `Capabilities` then says `software`, and they move back at the next PIN once the hardware answers.
+1. **PIN changed outside of the settings, nobody knows the one before, the wallet is closed and no finger is ready** (root
+   changed it, then a restart). Proposed: the prompt state, the problem and the call named `previous-pin` / `UsePreviousPin`.
+   Until then only the recovery code helps. All other cases repair themselves without a question: with an open wallet at
+   the next PIN, the application keys with the next finger.

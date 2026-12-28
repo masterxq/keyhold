@@ -1,0 +1,11 @@
+[Unit]
+Description=PINs from pam_keyhold
+
+[Socket]
+ListenSequentialPacket=/run/keyhold/unlock.sock
+FileDescriptorName=unlock
+# The lock screen runs as the user; keyholdd looks at who sends what. A PIN typed while keyholdd starts again waits here.
+SocketMode=0666
+
+[Install]
+WantedBy=sockets.target

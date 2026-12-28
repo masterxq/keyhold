@@ -1,0 +1,3 @@
+# The unlock socket is for everyone, the sockets of the backends are for root alone.
+d /run/keyhold 0755 root root -
+d /run/keyhold/backend 0700 root root -

@@ -24,7 +24,7 @@ Section: libs
 Architecture: any
 Multi-Arch: same
 Depends: ${shlibs:Depends}, ${misc:Depends}, keyhold (= ${binary:Version}), qml6-module-org-kde-kirigami,
- qml6-module-org-kde-kirigamiaddons-formcard, qml6-module-org-kde-layershell,
+ qml6-module-org-kde-ki18n, qml6-module-org-kde-kirigamiaddons-formcard, qml6-module-org-kde-layershell,
  qml6-module-org-kde-notifications, qml6-module-org-kde-taskmanager, qml6-module-qtquick-controls, qml6-module-qtquick-layouts
 Recommends: kde-config-keyhold
 Description: wallet password and application keys released by the PIN - user interface

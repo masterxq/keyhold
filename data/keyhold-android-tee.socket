@@ -1,0 +1,8 @@
+# Not enabled by itself: the package of a device with these HALs wants it (docs/android-tee.md).
+[Unit]
+Description=Android backend of keyhold
+
+[Socket]
+ListenSequentialPacket=/run/keyhold/backend/android-tee.sock
+FileDescriptorName=backend
+SocketMode=0600

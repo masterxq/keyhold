@@ -1,0 +1,40 @@
+[Unit]
+Description=Android backend of keyhold
+Requires=keyhold-android-tee.socket
+# while a HAL is not there, every start again is worth it
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+ExecStart=@CMAKE_INSTALL_FULL_LIBEXECDIR@/keyhold/keyhold-android-tee /run/keyhold/backend/android-tee.sock
+Restart=on-failure
+RestartSec=1s
+RestartSteps=5
+RestartMaxDelaySec=10
+UMask=0077
+LimitCORE=0
+LimitMEMLOCK=16M
+MemorySwapMax=0
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+# the package of the device adds its binder device and the programs that go with it
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_UNIX
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+KeyringMode=private

@@ -91,6 +91,15 @@ add_library(keyholdtee STATIC src/tee/teebackend.cpp)
 target_include_directories(keyholdtee PUBLIC src/tee)
 target_link_libraries(keyholdtee PUBLIC keyholdbackend)
 
+# the same over the HALs of a real one
+add_library(keyholdandroid STATIC src/tee/android/hwbinder.cpp src/tee/android/keymaster.cpp src/tee/android/gatekeeper.cpp
+            src/tee/android/finger.cpp)
+target_include_directories(keyholdandroid PUBLIC src/tee/android)
+target_link_libraries(keyholdandroid PUBLIC keyholdtee)
+add_executable(keyhold-android-tee src/tee/android/main.cpp)
+target_link_libraries(keyhold-android-tee PRIVATE keyholdandroid)
+install(TARGETS keyhold-android-tee DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/keyhold)
+
 enable_testing()
 option(BUILD_TESTING "Build the simulator and the tests" ON)
 if(BUILD_TESTING)
@@ -108,6 +117,13 @@ if(BUILD_TESTING)
         target_compile_definitions(vault-test PRIVATE BIN_DIR="${CMAKE_BINARY_DIR}")
         add_test(NAME vault COMMAND vault-test)
     endif()
+
+    add_executable(android-test tests/android-test.cpp)
+    target_link_libraries(android-test PRIVATE keyholdandroid)
+    add_test(NAME android COMMAND android-test)
+
+    add_executable(finger-by-hand tests/finger-by-hand.cpp)
+    target_link_libraries(finger-by-hand PRIVATE keyholdclient)
 
     add_executable(conformance tests/conformance.cpp)
     target_link_libraries(conformance PRIVATE keyholdclient)
@@ -174,11 +190,11 @@ foreach(language de)
 endforeach()
 
 set(UNIT_DIR ${CMAKE_INSTALL_PREFIX}/lib/systemd/system)
-foreach(unit keyhold.service keyhold-account@.service keyhold-software.service)
+foreach(unit keyhold.service keyhold-account@.service keyhold-software.service keyhold-android-tee.service)
     configure_file(data/${unit}.in ${unit} @ONLY)
     install(FILES ${CMAKE_CURRENT_BINARY_DIR}/${unit} DESTINATION ${UNIT_DIR})
 endforeach()
-install(FILES data/keyhold.socket data/keyhold-account.socket data/keyhold-software.socket DESTINATION ${UNIT_DIR})
+install(FILES data/keyhold.socket data/keyhold-account.socket data/keyhold-software.socket data/keyhold-android-tee.socket DESTINATION ${UNIT_DIR})
 configure_file(data/keyhold-first-unlock.service.in keyhold-first-unlock.service @ONLY)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/keyhold-first-unlock.service DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/systemd/user)
 install(FILES data/autostart.conf DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/keyhold/autostart.d RENAME 10-default.conf)

@@ -20,6 +20,7 @@ In development. Runs on Debian testing with Plasma 6.
 - [autostart.md](docs/autostart.md): programs that wait for the first unlock, and the list of those that do not
 - [store.md](docs/store.md): the file format, and recovering by hand
 - [backend.md](docs/backend.md): the backend protocol, and how to add a backend
+- [android-tee.md](docs/android-tee.md): the backend for the hardware of an Android device, and what the package of a device brings
 - [simulator.md](docs/simulator.md): hardware with faults on command, for tests
 
 ## Using it

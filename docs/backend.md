@@ -58,8 +58,8 @@ Status: 0 ok, 1 wrong pin, 2 locked out, 3 lost, 4 changed, 5 unavailable, 6 not
 ## Adding one
 
 Implement `backend::Backend` ([backend.h](../src/backend/backend.h)) and call `backend::serve()`. A device with Keymaster,
-Gatekeeper and a finger sensor of Android needs only the three classes in [devices.h](../src/tee/devices.h), as `TeeBackend`
-has the rest. Then:
+Gatekeeper and a finger sensor of Android needs none: [android-tee.md](android-tee.md) says what its package has to bring. For
+other versions of these three there are the classes in [devices.h](../src/tee/devices.h), as `TeeBackend` has the rest. Then:
 
     tests/conformance.sh <build>/conformance <the backend>
 

@@ -8,6 +8,7 @@ import setup
 from phone import Failure, Phone, wait_until
 
 CASES = {}
+BROKEN_QML = re.compile(r"(keyhold|/lockscreen/).*(ReferenceError|TypeError|is not a type|is not a function|Cannot assign|Unable to assign)")
 
 
 class Case:
@@ -53,10 +54,12 @@ class Bench:
         return p
 
     def check_journals(self):
-        """What must not happen in any case: a login that KDE refuses because it comes within the waiting time."""
+        """What must not happen in any case, also when it is green otherwise."""
         for p in self.phones:
-            r = p.root("journalctl -b --no-pager", check=False)
-            expect("attempt too soon" not in r.stdout, "the lock screen tries a login within the waiting time")
+            journal = p.root("journalctl -b --no-pager -o cat", check=False).stdout
+            expect("attempt too soon" not in journal, "the lock screen tries a login within the waiting time of KDE")
+            broken = sorted({line for line in journal.splitlines() if BROKEN_QML.search(line)})
+            expect(not broken, "the screens have no errors in the journal", broken[:5])
 
     def note(self, text):
         self.notes.append(text)

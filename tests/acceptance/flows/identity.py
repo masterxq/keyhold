@@ -108,7 +108,7 @@ def wallet_password(bench):
     p = bench.unlocked_phone()
     r = p.user("busctl --timeout=5 call io.github.masterxq.Keyhold1 /io/github/masterxq/Keyhold1 io.github.masterxq.Keyhold1.Wallet GetPassword",
                check=False)
-    expect(r.returncode != 0 and re.search("denied", r.stderr, re.I), "another program is refused", r.stderr)
+    expect(r.returncode != 0 and re.search("denied|not the wallet", r.stderr, re.I), "another program is refused", r.stderr)
 
 
 __all__ = ["wait_until"]

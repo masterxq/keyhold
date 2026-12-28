@@ -109,13 +109,13 @@ class KeyholdPhone(Phone):
     def status(self):
         return self.settings("GetStatus")["value"]
 
-    def unlock_with_code(self, code=None, seconds=15):
+    def unlock_with_code(self, code=None, seconds=15, pause=1.0):
         """The way of a user: the PIN, if the lock screen does not ask for the code yet; then the code, without a pause."""
         self.open_keypad(letters=True)
         if not self.letters():
             self.enter_pin(PIN)
         wait_until(self.letters, 10, 0.1, "the lock screen switches to letters by itself")
-        self.pause(1)
+        self.pause(pause)
         self.call("text", code or self.code, 0.1)  # as fast as a person; the lock screen of KDE loses faster keys
         begin = time.monotonic()
         self.call("key", "Return")

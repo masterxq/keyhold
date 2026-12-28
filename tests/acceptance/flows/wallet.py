@@ -296,8 +296,7 @@ def only_the_code(bench, p):
     begin = time.monotonic()
     expect(p.lock_screen_says(p.words("cannot-check"), 10), "the lock screen says that the PIN cannot be checked and asks for the code")
     bench.note("said after %.1f s" % (time.monotonic() - begin))
-    p.screenshot("LOCK-5")
-    expect(p.unlock_with_code() < 12, "the code unlocks soon")
+    expect(p.unlock_with_code(pause=0.4) < 12, "the code unlocks soon, and no key is lost when it is typed right away")
 
 
 @case("F14-service-missing", "Without the service the lock screen asks for the code after a few seconds, and it unlocks",

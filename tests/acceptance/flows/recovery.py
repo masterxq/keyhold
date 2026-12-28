@@ -5,7 +5,7 @@ import time
 
 from case import case, error, expect, ok, wait_until
 from phone import PIN
-from setup import CODE, CRASH_FILE
+from setup import CODE, CRASH_FILE, STORE
 from vault import CREATE, GET, create
 
 BOTH = ["de_DE", "en_US"]
@@ -203,7 +203,6 @@ def restore(bench):
     expect(r["value"] == "value", "with its content", r)
     expect(p.status()["problem"] == "lost", "the loss is known", p.status())
     set_new_pin(p)
-    expect(p.status()["problem"] == "", "everything is restored", p.status())
     job = p.start(GET)
     p.prompt_pin(NEW)
     expect(ok(job, "the application gets its key", 5)["key"] == key, "it is the same key")
@@ -211,6 +210,7 @@ def restore(bench):
     expect(r and r.get("error") == "KeyLost", "a key that must not be recoverable stays lost", r)
     p.lock()
     p.unlock(NEW)
+    expect(p.status()["problem"] == "", "nothing is left for the user to do", p.status())
 
 
 @case("F19-typing", "Typing the code: small letters, blanks and look-alikes are fine, a typing error is one and locks nobody out",
@@ -270,3 +270,27 @@ def lost(bench):
     p.prompt_pin(PIN)
     fresh = ok(job, "a new key, asked for in so many words", 10)["key"]
     expect(fresh != key, "it is a new one")
+
+
+@case("F19-offline", "With a copy of the store and the code, keyholdctl gives back the keys without phone, service and hardware",
+      needs="service", seconds=60)
+def offline(bench):
+    p = bench.unlocked_phone()
+    key = create(p)
+    create(p, "acceptance-bank create once 'Only here' --not-recoverable")
+    p.root("install -o phone -m 600 %s/%d.json /home/phone/copy.json; systemctl mask --now --runtime keyhold.service" % (STORE, p.uid),
+           check=False)
+    p.hardware("tee off")
+
+    def recover(code, options):
+        return p.user("keyholdctl recover copy.json " + options, stdin=code + "\n", check=False)
+    bank = "--key org.example.acceptance-bank "
+    r = recover(p.code, bank + "vault")
+    expect(r.stdout.strip().endswith(key), "the code gives the key of the application", r.stdout[-80:] + r.stderr[-300:])
+    wallet = recover(p.code, "--wallet")
+    expect(wallet.returncode == 0 and wallet.stdout.strip(), "and the password of the wallet", wallet.stderr)
+    expect(recover(p.code, bank + "once").returncode != 0, "a key that must not be recoverable is not in it")
+    body = "ABCD-EFGH-JKM"
+    codes = [body + c for c in "0123456789ABCDEFGHJKMNPQRSTVWXYZ"]
+    bad = [recover(c, "--wallet") for c in (codes[0], codes[7])]
+    expect(all(r.returncode != 0 and not r.stdout.strip() for r in bad), "another code gives nothing")

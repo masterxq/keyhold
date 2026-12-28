@@ -64,7 +64,7 @@ if "swallows-keys" not in MISTAKE:
 if "no-code-message" not in MISTAKE:
     text = text.replace("            console.log('error: ' + authenticator.errorMessage);",
                         "            console.log('error: ' + authenticator.errorMessage);\n"
-                        "            if (/cannot be checked|nicht geprüft/.test(authenticator.errorMessage)) { root.deaf = true; if (SWALLOW) root.codeNeeded = true; }".replace("SWALLOW", "true" if "swallows-keys" in MISTAKE else "false"))
+                        "            if (/cannot be checked|nicht geprüft/.test(authenticator.errorMessage)) { root.deaf = true; if (SWALLOW) { root.codeNeeded = true; root.password = ''; } }".replace("SWALLOW", "true" if "swallows-keys" in MISTAKE else "false"))
 open(PATH, "w").write(text)
 KEYPAD = os.path.join(os.path.dirname(PATH), "Keypad.qml")
 text = open(KEYPAD).read()

@@ -29,9 +29,8 @@ Real parts take their place:
 
     KEYHOLD_ACCEPTANCE_SIGMO=DIR           folder with the program sigmo, and in lib/ what it needs beyond Debian testing
 
-Cases marked `[sigmo]` run only with this folder, those marked `[packages]` need
-parts that have no stand-in. Cases marked `[standin-red]` are red with the unmodified
-kwalletd6, which blocks while a program waits.
+Some cases are marked in `--list`: `[service]` runs only with the real service, `[sigmo]` only with that folder, `[packages]`
+only without any stand-in. `[standin-red]` is red with the unmodified kwalletd6, which blocks while a program waits.
 
 ## Parts
 

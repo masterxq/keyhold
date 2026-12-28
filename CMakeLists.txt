@@ -55,6 +55,14 @@ add_library(keyholdvault STATIC src/daemon/vault.cpp src/daemon/account.cpp)
 target_include_directories(keyholdvault PUBLIC src/daemon)
 target_link_libraries(keyholdvault PUBLIC keyholdstore keyholdclient keyholdbackend)
 
+set(CMAKE_AUTOMOC ON)
+add_executable(keyholdd src/daemon/main.cpp src/daemon/config.cpp src/daemon/identity.cpp src/daemon/secretfd.cpp
+               src/daemon/worker.cpp src/daemon/unlocksocket.cpp src/daemon/names.cpp src/daemon/prompt.cpp
+               src/daemon/service.cpp src/daemon/interfaces.cpp src/daemon/secretfd.h src/daemon/worker.h
+               src/daemon/unlocksocket.h src/daemon/prompt.h src/daemon/service.h src/daemon/interfaces.h)
+target_link_libraries(keyholdd PRIVATE keyholdvault Qt6::DBus Threads::Threads)
+install(TARGETS keyholdd DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/keyhold)
+
 # the Android logic over exchangeable devices
 add_library(keyholdtee STATIC src/tee/teebackend.cpp)
 target_include_directories(keyholdtee PUBLIC src/tee)

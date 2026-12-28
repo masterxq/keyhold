@@ -27,7 +27,7 @@ const std::vector<std::string> ProgramDirectories = {"/usr/local/bin", "/usr/bin
 const std::vector<std::string> Interpreters = {
     "python*", "pypy*",  "perl*", "ruby*",   "lua*", "luajit*", "node",  "nodejs",  "deno",   "bun",     "java",     "sh",
     "bash",    "dash",   "zsh",   "fish",    "ksh*", "mksh*",   "tcsh",  "csh",     "busybox", "php*",    "gjs*",     "cjs*",
-    "qml*",    "guile*", "tclsh*", "wish*",  "mono*", "dotnet", "electron*", "wine*", "env",  "R",       "Rscript",  "flatpak",
+    "qml", "qml6", "qmlscene*", "guile*", "tclsh*", "wish*",  "mono*", "dotnet", "electron*", "wine*", "env",  "R",       "Rscript",  "flatpak",
     "bwrap",   "gdb*",   "lldb*", "xterm",   "ld*.so*", "ld-*", "awk", "gawk", "mawk", "expect*", "octave*", "julia*"};
 
 bool rootOnly(const struct stat &info)

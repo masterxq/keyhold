@@ -4,6 +4,8 @@
 #include "check.h"
 #include "client.h"
 
+#include <unistd.h>
+
 #include <chrono>
 
 using namespace keyhold;
@@ -109,11 +111,18 @@ TEST(the_lock_screen_goes_first)
     Key key;
     key.wait();
     say("Lock the phone, switch the screen on again and unlock it with the finger.");
-    FingerEvent last = key.event();
-    CHECK(last == FingerEvent::Unavailable);
-    say("Unlocked? Then touch the sensor once more, within 30 s, when the next line is there.");
-    key.wait();
-    key.opens();
+    CHECK(key.event() == FingerEvent::Unavailable);
+    say("Once it is unlocked: touch the sensor again, every few seconds, until this says matched.");
+    // as long as the lock screen has the sensor, asking for it ends after a moment
+    FingerEvent last = FingerEvent::Unavailable;
+    for (const auto begin = Clock::now(); last != FingerEvent::Matched && since(begin) < 90000; sleep(1)) {
+        key.client.cancel(key.operation);
+        key.wait();
+        last = key.result();
+    }
+    REQUIRE(last == FingerEvent::Matched);
+    Secret back;
+    CHECK(key.client.finish(key.operation, back) == Status::Ok && back.equals(key.secret));
 }
 
 int main(int argc, char **argv)

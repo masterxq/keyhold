@@ -2,6 +2,14 @@
 set -e
 if [ "$1" = configure ]; then
 	pam-auth-update --package
+	if [ -e /etc/pam.d/common-auth ] && ! grep -q '^auth.*pam_keyhold\.so' /etc/pam.d/common-auth; then
+		cat >&2 <<-EOF
+
+			*** /etc/pam.d/common-auth was changed by hand, so the login does not ask keyhold, and it
+			*** cannot be set up. To give up these changes run as root:  pam-auth-update --force
+
+		EOF
+	fi
 	# a session that runs already holds nothing back
 	if [ -d /run/systemd/system ]; then
 		deb-systemd-invoke --user daemon-reload || true

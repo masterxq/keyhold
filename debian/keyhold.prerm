@@ -14,6 +14,20 @@ if [ "$1" = remove ]; then
 
 		EOF
 	done
+	# before the set-up as well: the wallet has its password from the first login on
+	for store in /var/lib/keyhold/*.json; do
+		uid=$(basename "$store" .json)
+		[ -e "$store" ] && [ ! -e "/var/lib/keyhold/accounts/$uid" ] || continue
+		case $uid in *[!0-9]*) continue ;; esac
+		user=$(getent passwd "$uid" | cut -d: -f1)
+		[ -n "$user" ] || continue
+		cat >&2 <<-EOF
+
+			*** The wallet of the account "$user" has a random password from keyhold. After the removal
+			*** the wallet asks for it. Install keyhold again to open it, and keep /var/lib/keyhold.
+
+		EOF
+	done
 	pam-auth-update --package --remove keyhold keyhold-prepare
 fi
 #DEBHELPER#

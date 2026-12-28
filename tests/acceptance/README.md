@@ -27,7 +27,10 @@ Real parts take their place:
     KEYHOLD_ACCEPTANCE_DEBS=DIR            folder with packages to install, and the program keyhold-simulator
     KEYHOLD_ACCEPTANCE_STANDIN="wallet ui" parts that still are stand-ins (service, wallet, ui); default with packages: none
 
-Cases marked `[packages]` need parts that have no stand-in. Cases marked `[standin-red]` are red with the unmodified
+    KEYHOLD_ACCEPTANCE_SIGMO=DIR           folder with the program sigmo, and in lib/ what it needs beyond Debian testing
+
+Cases marked `[sigmo]` run only with this folder, those marked `[packages]` need
+parts that have no stand-in. Cases marked `[standin-red]` are red with the unmodified
 kwalletd6, which blocks while a program waits.
 
 ## Parts

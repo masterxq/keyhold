@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Who may ask, and who may guess."""
 import json
+import re
 import subprocess
 import time
 
@@ -14,7 +15,7 @@ from vault import GET, create
 def imposters(bench):
     p = bench.unlocked_phone()
     create(p)
-    tail = " get vault 'Give me' --background"
+    tail = " get vault 'Give me'"
     denied = lambda command, what: error(p.start(command), ("Denied", "NotFound"), what, 5)  # noqa: E731
     p.user("cp /usr/bin/acceptance-bank /home/phone/; mkdir -p ~/bin && cp /usr/bin/acceptance-bank ~/bin/")
     denied("/home/phone/acceptance-bank" + tail, "a copy in the home directory")
@@ -105,8 +106,9 @@ def disk(bench):
 @case("U2-wallet-password", "Only the wallet gets the wallet password", ["wallet-password-for-all"])
 def wallet_password(bench):
     p = bench.unlocked_phone()
-    r = p.settings("GetPassword")
-    expect(r["result"] == "error" and r["error"] in ("Denied", "AccessDenied"), "another program is refused", r["result"])
+    r = p.user("busctl --timeout=5 call io.github.masterxq.Keyhold1 /io/github/masterxq/Keyhold1 io.github.masterxq.Keyhold1.Wallet GetPassword",
+               check=False)
+    expect(r.returncode != 0 and re.search("denied", r.stderr, re.I), "another program is refused", r.stderr)
 
 
 __all__ = ["wait_until"]

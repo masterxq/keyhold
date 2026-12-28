@@ -78,10 +78,10 @@ def main():
     os.makedirs(folder, exist_ok=True)
     work = []
     for c in chosen:
-        if options.proof and c.needs:
+        if options.proof and c.needs and not (c.needs == "sigmo" and "KEYHOLD_ACCEPTANCE_SIGMO" in os.environ):
             continue
         for language in c.languages:
-            if not (c.needs == "packages" and not real):
+            if not (c.needs == "packages" and not real or c.needs == "sigmo" and "KEYHOLD_ACCEPTANCE_SIGMO" not in os.environ):
                 work.append((c, language, None, folder))
         if options.proof:
             work += [(c, c.languages[0], m, folder) for m in c.mistakes]

@@ -100,12 +100,12 @@ def key(name):
     device().keysym(NAMED[name])
 
 
-def text(value):
+def text(value, pause=0.02):
     for ch in value:
         device().keysym(ord(ch))
         if ch.isupper():
             device().keysym(0xFFE1)  # otherwise Shift stays pressed for the next character
-        time.sleep(0.02)
+        time.sleep(pause)
 
 
 def screenshot(path):

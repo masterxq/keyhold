@@ -37,10 +37,10 @@ text = text.replace("    signal reset()\n", ADDITION + "\n    signal reset()\n",
 text = text.replace("            root.pinLabel = root.wrongPinLabel;",
                     "            if (!root.codeNeeded && root.lockedOut === 0) root.pinLabel = root.wrongPinLabel;")
 if "swallows-keys" not in MISTAKE:
-    # PAM of the lock screen takes nothing for 3 s after a failed try; typing goes on meanwhile, Return waits for it
+    # PAM of the lock screen takes nothing for some seconds after a failed try; typing goes on meanwhile, Return waits for it
     text = text.replace("    function tryPassword() {\n", """    property bool early: false
     property var codeTimer: Timer {
-        interval: 3100
+        interval: 4500
         onTriggered: {
             authenticator.startAuthenticating();
             if (root.early) { root.early = false; answerTimer.restart(); }
@@ -64,7 +64,7 @@ if "swallows-keys" not in MISTAKE:
 if "no-code-message" not in MISTAKE:
     text = text.replace("            console.log('error: ' + authenticator.errorMessage);",
                         "            console.log('error: ' + authenticator.errorMessage);\n"
-                        "            if (authenticator.errorMessage.includes('code')) { root.deaf = true; if (SWALLOW) root.codeNeeded = true; }".replace("SWALLOW", "true" if "swallows-keys" in MISTAKE else "false"))
+                        "            if (/cannot be checked|nicht geprüft/.test(authenticator.errorMessage)) { root.deaf = true; if (SWALLOW) root.codeNeeded = true; }".replace("SWALLOW", "true" if "swallows-keys" in MISTAKE else "false"))
 open(PATH, "w").write(text)
 KEYPAD = os.path.join(os.path.dirname(PATH), "Keypad.qml")
 text = open(KEYPAD).read()

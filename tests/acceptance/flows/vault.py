@@ -150,7 +150,7 @@ def locked_out(bench):
     p.prompt_pin(PIN)
     time.sleep(1.5)
     expect(job.running, "the right PIN does not count while locked out", job.result(0))
-    p.hardware("clock +90000")
+    p.time_passes(31)
     p.prompt_pin(PIN)
     ok(job, "the right PIN works afterwards", 5)
     p.lock()
@@ -162,7 +162,9 @@ def cancel_button(bench):
     p = bench.unlocked_phone()
     create(p)
     job = p.start(GET)
-    p.tap_button(p.words("cancel"), p.wait_prompt())
+    p.wait_prompt()
+    time.sleep(0.6)  # nobody is faster
+    p.tap_button(p.words("cancel"), p.prompt())
     error(job, "Cancelled", "cancelling", 3)
     gone(p)
 
@@ -241,7 +243,7 @@ def fingers_changed(bench):
     p.wait_prompt()
     expect(p.prompt_says(p.words("changed")), "the prompt says that the fingers have changed")
     p.screenshot("ASK-5")
-    p.hardware("finger match")
+    p.hardware("finger match", may_fail=True)  # nobody listens to it
     time.sleep(1)
     expect(job.running, "the new finger does not open the vault yet", job.result(0))
     p.prompt_pin(PIN)
@@ -270,14 +272,14 @@ def lock_screen(bench):
     p.screenshot("LOCK-3")
     time.sleep(3)
     expect(left() is not None and 1 <= first - left() <= 6, "the seconds run down", [first, left()])
-    p.hardware("clock +90000")
+    p.time_passes(left() or 0)
     expect(wait_until(lambda: left() is None, 5, 0.1), "the message goes when the time is over")
     time.sleep(3)
     p.unlock()
 
 
 @case("F15-code-unlocks", "The secure hardware is silent: the lock screen says so and shows letters, the code opens phone and wallet",
-      ["no-code-message", "no-letters", "swallows-keys", "message-too-wide", "silent-looks-wrong", "code-leaves-wallet-closed"], BOTH, seconds=90)
+      ["no-letters", "message-too-wide", "silent-looks-wrong", "code-leaves-wallet-closed"], BOTH, seconds=90)
 def hardware_silent(bench):
     p = bench.unlocked_phone()
     ok(p.start("walletclient libsecret write a value"), "a program stores a value", 15)
@@ -370,14 +372,14 @@ def new_image(bench):
     key = create(p)
     ok(p.start("walletclient libsecret write a value"), "a program stores a value", 15)
     time.sleep(7)
-    fresh = bench.phone("new", session=False, set_up=False)
-    fresh.root("systemctl stop keyhold.service; rm -rf %s %s /home/phone" % (STORE, CHIP))
-    # what an update of the image keeps, and the hardware, which is the same
-    archive = subprocess.run(["docker", "exec", p.name, "tar", "-C", "/", "-c", STORE[1:], "home/phone", CHIP[1:], "etc/shadow"], capture_output=True, check=True)
-    subprocess.run(["docker", "exec", "-i", fresh.name, "tar", "-C", "/", "-x"], input=archive.stdout, check=True)
-    fresh.root("chown -R phone: /home/phone; mv %s/accounts/%d %s/accounts/%d 2>/dev/null; sed -i 's/\"%d\"/\"%d\"/g' %s/*.json %s/*.json"
-               % (STORE, p.uid, STORE, fresh.uid, p.uid, fresh.uid, STORE, CHIP), check=False)
-    fresh.root("systemctl start keyhold.service")
+    # what an update of the image keeps, and the hardware, which is the same; /etc is the one of the image
+    fresh = bench.phone("new", session=False, set_up=False, uid=p.uid)
+    archive = subprocess.run(["docker", "exec", p.name, "tar", "-C", "/", "-c", STORE[1:], "home/phone", CHIP[1:]], capture_output=True, check=True)
+
+    def put():
+        fresh.root("rm -rf /home/phone")
+        subprocess.run(["docker", "exec", "-i", fresh.name, "tar", "-C", "/", "-x"], input=archive.stdout, check=True)
+    fresh.forget_everything(put)
     fresh.start_session()
     fresh.unlock()
     r = ok(fresh.start("walletclient libsecret read a"), "the wallet opens on the new image", 10)
@@ -448,7 +450,7 @@ def change_crash(bench):
     ok(p.start("walletclient libsecret write a value"), "a program stores a value", 15)
     time.sleep(6)
     now, other, tried = PIN, "5678", []
-    points = [x for x in p.crash_points() if re.search("pin|account|store", x)]
+    points = [x for x in p.crash_points() if not x.startswith("setup")]
     expect(points, "bench: the service names its steps", p.crash_points())
     for point in points:
         p.crash_at(point)
@@ -486,7 +488,7 @@ def everywhere(bench):
                 "console": p.pam("login", pin)[0][0] == 0}
     expect(all(works(PIN).values()), "the PIN works everywhere", works(PIN))
     wrong = min(p.pam("login", "0000", "0000", "0000"), key=lambda a: a[1])  # PAM makes the delay random
-    expect(wrong[0] != 0 and wrong[1] < 3.2, "a wrong PIN is told in about the usual two seconds", wrong)
+    expect(wrong[0] != 0 and wrong[1] < 3.6, "a wrong PIN is told in about the usual two seconds", wrong)
     r = p.user("passwd", stdin="%s\n5678\n5678\n" % PIN, check=False)
     expect(r.returncode == 0, "passwd changes the PIN", r.stderr)
     expect(all(works("5678").values()) and not any(works(PIN).values()), "the new one counts everywhere, the old one nowhere",

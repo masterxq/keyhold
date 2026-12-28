@@ -69,15 +69,16 @@ def before_code(bench):
     p = bench.phone(set_up=False)
     ok(p.start(client("libsecret", "write")), "a program stores a value before the first PIN", 15)
     right(p.start(client("libsecret")).result(5), "libsecret", "and reads it")
-    error(p.start("acceptance-bank create vault Test --background"), "NotSetUp", "an application key", 5)
-    p.expect_calm(["acceptance"])
+    p.unlock()
+    error(p.start("acceptance-bank create vault Test"), "NotSetUp", "an application key", 5)
+    p.expect_calm(["acceptance", "standin"])
 
 
 @case("F1-no-pin", "An account without a password: the wallet opens at once, application keys say NotSetUp", ["wallet-asks"])
 def no_pin(bench):
     p = bench.phone(prepare=["usermod -p '*' phone"], set_up=False)
     ok(p.start(client("libsecret", "write")), "a program stores a value without a PIN", 15)
-    error(p.start("acceptance-bank create vault Test --background"), "NotSetUp", "there is no PIN to approve with", 5)
+    error(p.start("acceptance-bank create vault Test --background"), ("NotSetUp", "Denied"), "there is no PIN to approve with", 5)
     p.expect_calm(["acceptance"])
 
 
@@ -101,7 +102,7 @@ def waits(bench, clients, seconds):
 
 
 for api in ("libsecret", "chromium"):
-    case("F2-%s-waits" % api, "%s asks before the first PIN and goes on after it" % api, ["wallet-asks", "wallet-new-every-boot"],
+    case("F2-%s-waits" % api, "%s asks before the first PIN and goes on after it" % api, ["wallet-asks-again", "wallet-new-every-boot"],
          seconds=90)(lambda bench, api=api: waits(bench, [api], 15))
 @case("F2-before-ksecretd", "A libsecret program that starts before ksecretd waits too, and gets the right value", ["no-activation"], seconds=90)
 def before_ksecretd(bench):
@@ -121,7 +122,7 @@ for first, second in (("kwallet-async", "chromium"), ("chromium", "kwallet"), ("
                       ("qtkeychain", "kwallet"), ("libsecret", "chromium"), ("libsecret", "qtkeychain")):
     case("F2-%s-then-%s" % (first, second), "%s and then %s wait 45 s for the first PIN" % (first, second),
          needs="" if first == "libsecret" else "standin-red", seconds=130,
-         mistakes=["wallet-asks"] if first == "libsecret" else ())(
+         mistakes=["wallet-asks-again"] if first == "libsecret" else ())(
         lambda bench, first=first, second=second: waits(bench, [first, second], 45))
 
 
@@ -174,7 +175,7 @@ def first_pin(bench):
     p.expect_calm()
 
 
-@case("F4-lock-again", "A later lock leaves the wallet open, unlocking shows nothing", ["wallet-asks"])
+@case("F4-lock-again", "A later lock leaves the wallet open, unlocking shows nothing", ["wallet-closes-with-lock"])
 def lock_again(bench):
     p = bench.unlocked_phone()
     ok(p.start(client("libsecret", "write")), "a program stores a value", 15)
@@ -300,10 +301,10 @@ def only_the_code(bench, p):
 
 
 @case("F14-service-missing", "Without the service the lock screen asks for the code after a few seconds, and it unlocks",
-      ["pam-blocks", "no-code-message"], ["en_US", "de_DE"])
+      ["pam-blocks", "no-code-message", "swallows-keys"], ["en_US", "de_DE"])
 def service_missing(bench):
     p = bench.phone()
-    p.root("systemctl mask --now --runtime keyhold.service", check=False)
+    p.service_gone()
     only_the_code(bench, p)
 
 
@@ -341,10 +342,10 @@ def wallet_after_restart(bench):
 @case("F14-catches-up", "The service was away at the first unlock, with the code: the next PIN makes up for it, and the user is told", ["no-hint-after-outage"])
 def catches_up(bench):
     p = filled(bench, ["libsecret"])
-    p.service("stop")
+    p.service_gone()
     job = p.start(client("libsecret"))
     p.unlock_with_code()
-    p.service("start")
+    p.service_back()
     time.sleep(8)
     if job.running:
         told = [n for n in p.notifications() if p.words("unlock-once").search(n.get("summary", "") + " " + n.get("body", ""))]

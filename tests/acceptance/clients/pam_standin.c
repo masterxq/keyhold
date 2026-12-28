@@ -95,7 +95,9 @@ static int act(pam_handle_t *p, const char *answer, const char *text)
 			pam_error(p, "The PIN cannot be checked right now. Enter the recovery code.");
 		return PAM_IGNORE;
 	}
-	pam_fail_delay(p, mistake("slow-wrong") ? 5000000 : 2000000);
+	if (mistake("slow-wrong"))
+		sleep(3);
+	pam_fail_delay(p, 2000000);
 	return PAM_AUTH_ERR;
 }
 

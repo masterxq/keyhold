@@ -67,11 +67,14 @@ class Phone:
         self.name, self.language, self.output = "keyhold-acc-" + name, language, output
         # A user id of its own: some limits of the kernel (inotify) count per id, also those of the user of this machine.
         self.uid = 20000 + zlib.crc32(self.name.encode()) % 40000
-        self.session = ["-u", USER, "-e", "XDG_RUNTIME_DIR=/run/user/%d" % self.uid,
-                        "-e", "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%d/bus" % self.uid, "-e", "HOME=/home/" + USER,
-                        "-e", "LANG=C.UTF-8", "-w", "/home/" + USER]
         self.agent = None
         self.shots = 0
+
+    @property
+    def session(self):
+        return ["-u", USER, "-e", "XDG_RUNTIME_DIR=/run/user/%d" % self.uid,
+                        "-e", "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%d/bus" % self.uid, "-e", "HOME=/home/" + USER,
+                        "-e", "LANG=C.UTF-8", "-w", "/home/" + USER]
 
     # ---- life of the phone
     def create(self, prepare=()):
@@ -87,6 +90,8 @@ class Phone:
         packages = os.environ.get("KEYHOLD_ACCEPTANCE_DEBS")
         if packages:
             command += ["-v", os.path.abspath(packages) + ":/debs:ro"]
+        if os.environ.get("KEYHOLD_ACCEPTANCE_SIGMO"):
+            command += ["-v", os.path.abspath(os.environ["KEYHOLD_ACCEPTANCE_SIGMO"]) + ":/sigmo:ro"]
         r = subprocess.run(command + [IMAGE], capture_output=True, text=True)
         if r.returncode:
             raise BenchError(r.stderr)

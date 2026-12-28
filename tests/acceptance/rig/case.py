@@ -33,9 +33,10 @@ class Bench:
         self.name, self.language, self.output, self.mistake = name, language, output, mistake
         self.phones, self.notes = [], []
 
-    def phone(self, tag="a", prepare=(), keyhold=True, session=True, set_up=True):
+    def phone(self, tag="a", prepare=(), keyhold=True, session=True, set_up=True, uid=None):
         phone_class = setup.KeyholdPhone if keyhold else Phone
         p = phone_class("%s-%s" % (self.name, tag), self.language, self.output)
+        p.uid = uid or p.uid
         self.phones.append(p)
         p.create([*prepare, *(setup.commands(self.mistake) if keyhold else ())])
         if keyhold and set_up:

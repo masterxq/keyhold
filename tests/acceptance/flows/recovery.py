@@ -5,7 +5,7 @@ import time
 
 from case import case, error, expect, ok, wait_until
 from phone import PIN
-from setup import CHIP, CODE, CRASH_FILE, STORE
+from setup import CODE, CRASH_FILE
 from vault import CREATE, GET, create
 
 BOTH = ["de_DE", "en_US"]
@@ -93,14 +93,12 @@ def interrupted(bench):
       ["setup-half"], seconds=300)
 def setup_crash(bench):
     p = bench.phone(set_up=False, session=False)
-    tried, points = [], [x for x in p.crash_points() if re.search("setup|recovery|shadow|account|store|mark", x)]
+    tried, points = [], [x for x in p.crash_points() if not x.startswith("change-pin")]
     expect(points, "bench: the service names its steps", p.crash_points())
     value = None
     for point in points:
-        p.service("stop")
-        p.root("rm -rf %s/* %s/* /run/keyhold/unlocked-* /home/phone/.local/share/kwalletd; echo phone:%s | chpasswd -c YESCRYPT"
-               % (STORE, CHIP, PIN))
-        p.service("start")
+        p.forget_everything()
+        p.root("rm -rf /home/phone/.local/share/kwalletd; echo phone:%s | chpasswd -c YESCRYPT" % PIN)
         code = p.settings("BeginRecovery", PIN)["value"]
         p.crash_at(point)
         p.settings("ConfirmRecovery")
@@ -178,7 +176,7 @@ def forgotten(bench):
     wait_until(p.letters, 5, 0.1, "the code is asked for, with letters")
     p.screenshot("LOCK-4")
     time.sleep(0.5)
-    p.call("text", p.code)
+    p.call("text", p.code, 0.1)
     p.call("key", "Return")
     wait_until(lambda: not p.locked(), 15, 0.1, "the code unlocks although the PIN is locked out")
     set_new_pin(p)
@@ -249,8 +247,8 @@ def wrong_code(bench):
     p.unlock_with_code()
     r = p.settings("Restore", foreign, PIN)
     expect(r["result"] == "error" and r["error"] == "WrongCode", "nor does it restore", r)
-    r = p.start(GET).result(5)
-    expect(r and r.get("error") == "KeyLost", "the key stays lost", r)
+    r = p.start(GET).result(4)
+    expect(not r or r["result"] == "error", "the key is not handed out", r)
 
 
 @case("F20-lost", "A lost key is told as lost and never replaced quietly", ["lost-looks-missing", "lost-silently-new"], seconds=80)

@@ -178,6 +178,9 @@ class Agent(dbus.service.Object):
         session.add_signal_receiver(lambda on: on or QTimer.singleShot(500, self.look), "ActiveChanged",
                                     "org.freedesktop.ScreenSaver", path="/ScreenSaver")
         self.look()
+        if MISTAKE == "wallet-closes-with-lock":
+            session.add_signal_receiver(lambda on: on and subprocess.run(["pkill", "-x", "ksecretd"], check=False), "ActiveChanged",
+                                        "org.freedesktop.ScreenSaver", path="/ScreenSaver")
         if MISTAKE == "talks-after-unlock":
             session.add_signal_receiver(lambda on: on or self.notify("Wallet", "The wallet was opened"), "ActiveChanged",
                                         "org.freedesktop.ScreenSaver", path="/ScreenSaver")
@@ -227,7 +230,7 @@ class Agent(dbus.service.Object):
         if pid == os.getpid():
             return
         self.active = pid
-        if self.view.state["visible"] and pid != self.view.owner and MISTAKE != "prompt-survives-switch":
+        if self.view.state["visible"] and pid != self.view.owner and MISTAKE not in ("prompt-survives-switch", "prompt-survives-lock"):
             self.view.cancel()
 
     @dbus.service.method(NAME + ".Agent", in_signature="sa{sv}", out_signature="b")

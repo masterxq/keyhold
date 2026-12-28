@@ -95,7 +95,7 @@ def main():
         time.sleep(3600)  # the bus is content once the other one has the name
     if MISTAKE == "takes-over-own-wallet" and os.path.exists(WALLET) and not os.path.exists(MARK) and not dump("").get("opens"):
         os.remove(WALLET)
-    if MISTAKE == "wallet-asks" or (os.path.exists(WALLET) and not os.path.exists(MARK) and not dump("").get("opens")):
+    if MISTAKE == "wallet-asks" or MISTAKE in ("wallet-asks-again", "wallet-closes-with-lock") and os.path.exists(MARK) or (os.path.exists(WALLET) and not os.path.exists(MARK) and not dump("").get("opens")):
         os.execv("/usr/bin/ksecretd", ["ksecretd"])  # a password of the user's own: as without keyhold
     if not os.path.exists(WALLET) or not os.path.exists(MARK):
         # nothing yet, or still the one without a password

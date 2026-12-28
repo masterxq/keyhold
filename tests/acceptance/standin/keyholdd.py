@@ -412,7 +412,7 @@ class Daemon(dbus.service.Object):
     def GetState(self, sender=None):
         uid, _ = self.caller(sender)
         return dbus.Dictionary({"locked-out": dbus.UInt32(self.hardware.locked_for() if self.is_set_up(uid) else 0),
-                                "code-needed": self.pin_silent(uid)}, signature="sv")
+                                "code-needed": self.pin_silent(uid) and MISTAKE != "silent-looks-wrong"}, signature="sv")
 
     @dbus.service.signal(LOCK)
     def StateChanged(self):
@@ -441,7 +441,7 @@ class Daemon(dbus.service.Object):
         if "ksecretd" not in exe and MISTAKE != "wallet-password-for-all":
             return fail(Error("Denied"))
         user.asked = getattr(user, "asked", 0) + 1
-        if MISTAKE == "forgets-after-restart-of-wallet" and user.open and user.asked > 2:
+        if MISTAKE == "forgets-after-restart-of-wallet" and user.open and user.asked > 1:
             return
         if user.open and not (user.by_code and MISTAKE == "code-leaves-wallet-closed") or not self.is_set_up(uid):
             data, record = self.record(uid)

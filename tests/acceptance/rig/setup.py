@@ -71,9 +71,30 @@ class KeyholdPhone(Phone):
     """A phone with keyhold on it."""
     mistake = code = None
 
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.switches = {}
+
+    def reboot(self, session=True):
+        """What is broken stays broken."""
+        super().reboot(session=False)
+        for line in self.switches.values():
+            self.hardware(line)
+        if session:
+            self.start_session()
+
+    def time_passes(self, seconds):
+        """Skips a waiting time: the service counts it itself."""
+        if REAL_SERVICE:
+            self.pause(seconds)
+        else:
+            self.hardware("clock %d" % seconds)
+
     def set_up(self):
         """An account that has a code already, as after the page with the code; and the phone was off since."""
         self.code = self.new_code()
+        if REAL_SERVICE:
+            self.hardware("finger add")
         self.reboot(session=False)
 
     def new_code(self, pin=PIN):
@@ -95,7 +116,7 @@ class KeyholdPhone(Phone):
             self.enter_pin(PIN)
         wait_until(self.letters, 10, 0.1, "the lock screen switches to letters by itself")
         self.pause(1)
-        self.call("text", code or self.code)
+        self.call("text", code or self.code, 0.1)  # as fast as a person; the lock screen of KDE loses faster keys
         begin = time.monotonic()
         self.call("key", "Return")
         wait_until(lambda: not self.locked(), seconds, 0.05, "the recovery code unlocks the phone")
@@ -126,14 +147,31 @@ class KeyholdPhone(Phone):
     def words(self, name):
         return re.compile(WORDS[self.language[:2]][name], re.I)
 
-    def hardware(self, line):
+    def hardware(self, line, may_fail=False):
         """Moves the simulated finger sensor and secure hardware."""
+        if line.startswith(("tee", "sensor")):
+            self.switches[line.split()[0]] = line
         answer = self.root("python3 -c '%s' %s '%s'" % (SEND.replace("'", "'\\''"), SIMULATOR, line)).stdout.strip()
-        if not answer.startswith("ok"):
+        if not answer.startswith("ok") and not may_fail:
             raise RuntimeError("simulator: %s: %s" % (line, answer))
 
     def service(self, verb):
         self.root("systemctl %s keyhold.service" % verb)
+
+    def service_gone(self):
+        """Not even its socket can start it."""
+        self.root("systemctl mask --now --runtime keyhold.service", check=False)
+
+    def service_back(self):
+        self.root("systemctl unmask --runtime keyhold.service; systemctl reset-failed; systemctl start keyhold.socket 2>/dev/null; systemctl start keyhold.service",
+                  check=False)
+
+    def forget_everything(self, then=lambda: None):
+        """The disk of a phone without keyhold's store, and fresh hardware."""
+        units = "keyhold.service" + (" keyhold.socket keyhold-simulator.service" if REAL_SERVICE else "")
+        self.root("systemctl stop %s; rm -rf %s/* %s/* /run/keyhold/unlocked-*" % (units, STORE, CHIP))
+        then()
+        self.root("systemctl start " + " ".join(reversed(units.split())))
 
     def crash_points(self):
         program = "/usr/libexec/keyhold/keyholdd" if REAL_SERVICE else "/acceptance/standin/keyholdd.py"

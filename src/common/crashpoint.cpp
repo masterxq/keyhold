@@ -21,12 +21,12 @@ const std::vector<const char *> &crashPoints()
         "store-backup", // before the previous store is put aside
         "store-write", // the previous one is put aside or gone, the new one not written
         "store-saved", // the new store is valid
-        "pin-prepared", // ChangePin: both PINs open the store, the account still has the old one
-        "pin-account-changed", // ChangePin: the account has the new PIN, the store does not know yet
-        "pin-committed", // ChangePin: account and store have the new PIN, the backend the old one
         "backend-enrolled", // the backend answered with a new credential that is not stored yet
-        "account-before", // keyhold-account: before the password is changed
-        "account-after", // keyhold-account: changed, keyholdd was not told
+        "code-stored", // the code is valid in the store; the account is not marked, /etc/shadow has what it had
+        "code-marked", // the account is marked as set up, /etc/shadow has what it had
+        "login-begin", // keyhold-account: before /etc/shadow is replaced
+        "login-changed", // keyhold-account: /etc/shadow has the code, the copies may still have the PIN
+        "code-done", // everything is in place, the caller was not told
     };
     return points;
 }

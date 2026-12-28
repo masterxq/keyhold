@@ -1,4 +1,3 @@
-# How keyhold checks and changes the password of an account. Nothing else belongs in here: no other module may see the
-# PIN, and pam_keyhold would ask keyhold itself.
+# How keyhold checks the password of an account before its set-up. Nothing else belongs in here: no other module may see
+# the PIN, and pam_keyhold would ask keyhold itself.
 auth     required pam_unix.so nodelay
-password required pam_unix.so yescrypt

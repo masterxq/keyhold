@@ -27,17 +27,22 @@ bool Cost::sane() const
 
 Cost pinCost()
 {
-    return cheap ? Cost{1, 8} : Cost{4, 64 * 1024};
+    return cheap ? Cost{1, 8} : Cost{6, 32 * 1024};
 }
 
 Cost codeCost()
 {
-    return cheap ? Cost{1, 8} : Cost{4, 256 * 1024};
+    return cheap ? Cost{1, 8} : Cost{16, 64 * 1024};
 }
 
 void setCheapCosts()
 {
     cheap = true;
+}
+
+bool cheapCosts()
+{
+    return cheap;
 }
 
 std::optional<Secret> derive(View password, View salt, const Cost &cost)

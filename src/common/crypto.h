@@ -23,6 +23,7 @@ Cost pinCost();
 Cost codeCost();
 /// Tests only: the cheapest possible derivations from now on.
 void setCheapCosts();
+bool cheapCosts();
 
 /// Argon2id. Empty: nonsense salt or cost. Throws std::bad_alloc when there is not enough memory.
 std::optional<Secret> derive(View password, View salt, const Cost &cost);

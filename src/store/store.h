@@ -23,19 +23,12 @@ struct Key {
     Bytes recovery; ///< sealed to the recovery key; empty: none
 };
 
-/// The key-encryption key of the application keys, as the backend keeps it.
+/// The key-encryption key of the user, as a backend keeps it.
 struct Wrap {
     std::string id;
     std::string backend;
     Bytes credential;
     Bytes blob;
-    /// The PIN the credential belongs to, sealed to the pair of the user, when it is not (or may not be) the one of
-    /// the account.
-    Bytes pinNote;
-    /// Nobody knows that PIN any more; it was changed behind our back. Only a finger opens the blob.
-    bool pinUnknown = false;
-    /// With pinUnknown: an enrolment of the present PIN, waiting for a finger to open the blob once.
-    Bytes nextCredential;
 };
 
 struct Recovery {
@@ -43,26 +36,26 @@ struct Recovery {
     crypto::Cost cost;
     Bytes publicKey;
     int64_t created = 0;
+    std::string loginHash; ///< what belongs into /etc/shadow
 };
 
 struct User {
-    /// Opens the wallet password; its secret part is encrypted with the PIN.
-    std::optional<crypto::LockedPair> pin;
-    /// The same pair under the next PIN, while a change is under way.
-    std::optional<crypto::LockedPair> pinNext;
-    Bytes wallet; ///< password, sealed to the pair
-    Bytes walletRecovery; ///< and to the recovery key
-    std::optional<Secret> walletPlain; ///< instead of both, for an account without a password
+    /// Before the set-up the password of the wallet lies here as it is, and nothing below exists.
+    std::optional<Secret> walletPlain;
+    Bytes wallet; ///< encrypted with the key-encryption key
+    Bytes walletRecovery; ///< sealed to the recovery key
     std::optional<Wrap> wrap;
-    /// The one of the hardware that did not answer when everything was restored to software. Always with a note.
-    std::optional<Wrap> wrapBefore;
     std::optional<Recovery> recovery;
     std::vector<Key> keys;
 
+    /// The code was shown, the PIN is with the backend.
+    bool setUp() const { return recovery.has_value(); }
     const Key *find(const std::string &app, const std::string &name) const;
 };
 
-/// An application key in the store: encrypted with the wrapping key, tied to its place.
+/// Things in the store encrypted with the key-encryption key, each tied to its place.
+Bytes boxWallet(const Secret &wrappingKey, const Secret &password);
+std::optional<Secret> openWallet(const Secret &wrappingKey, const User &user);
 Bytes boxKey(const Secret &wrappingKey, const std::string &app, const std::string &name, const Secret &key);
 std::optional<Secret> openKey(const Secret &wrappingKey, const Key &entry);
 
@@ -88,11 +81,17 @@ public:
     /// Falls back to the previous version when the current one is damaged.
     Load load(uint32_t uid, User &user) const;
     bool save(uint32_t uid, const User &user, Previous previous);
-    /// Puts a copy aside for good, before something in it is given up.
+    /// Puts a copy aside for good, before something in it is given up. It is for the recovery code only: without the
+    /// credentials, by which a PIN could be tried in software.
     bool archive(uint32_t uid);
+    /// Users with a store.
+    std::vector<uint32_t> users() const;
+    /// The file that tells everyone, pam_keyhold above all, that the account is set up.
+    bool mark(uint32_t uid) const;
 
 private:
     std::string file(uint32_t uid, const std::string &suffix = {}) const;
+    std::string accountFile(uint32_t uid) const;
     std::string m_path;
 };
 }

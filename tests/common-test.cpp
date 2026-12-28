@@ -5,6 +5,7 @@
 #include "wire.h"
 
 #include <sys/stat.h>
+#include <crypt.h>
 #include <unistd.h>
 
 #include <cstdlib>
@@ -60,19 +61,16 @@ TEST(code_format_and_reading)
     for (int i = 0; i < 200; ++i) {
         const Secret made = code::generate();
         const Secret shown = code::format(made);
-        CHECK(shown.size() == 19 && shown.text()[4] == '-');
+        CHECK(shown.size() == 14 && shown.text()[4] == '-');
         std::string typed(shown.text());
         CHECK(code::parse(view(typed))->equals(made));
         for (char &c : typed)
             c = c == '-' ? ' ' : c == '0' ? 'o' : c == '1' ? (i % 2 ? 'l' : 'I') : char(tolower(c));
         CHECK(code::parse(view(typed))->equals(made));
-        CHECK(code::groupMatches(made, 2, view(typed.substr(10, 4))));
-        CHECK(!code::groupMatches(made, 2, view(typed.substr(10, 3))));
-        CHECK(!code::groupMatches(made, 4, view(typed.substr(10, 4))));
     }
     CHECK(!code::parse(view("")));
-    CHECK(!code::parse(view("U000-0000-0000-0000")));
-    CHECK(!code::parse(view("0000-0000-0000-0000-0")));
+    CHECK(!code::parse(view("U000-0000-0000")));
+    CHECK(!code::parse(view("0000-0000-0000-0")));
 }
 
 TEST(code_finds_every_single_error_and_swap)
@@ -92,6 +90,17 @@ TEST(code_finds_every_single_error_and_swap)
             }
         }
     }
+}
+
+TEST(login_hash)
+{
+    const Secret made = code::generate();
+    const std::string hash = code::loginHash(made);
+    CHECK(hash.starts_with("$y$"));
+    const std::string printed(code::format(made).text());
+    CHECK(hash == crypt(printed.c_str(), hash.c_str()));
+    CHECK(hash != crypt(std::string(made.text()).c_str(), hash.c_str()));
+    CHECK(hash != code::loginHash(made));
 }
 
 TEST(messages)

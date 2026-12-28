@@ -1,20 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// keyhold-account: checks and changes the password of an account through PAM, for keyholdd only. It is the one part that
-// may write /etc, and lives for one request.
+// keyhold-account: checks the password of an account and puts the hash of the recovery code in its place, for keyholdd
+// only. It is the one part that may write /etc, and lives for one request.
 //   keyhold-account                 one connection on standard input, as systemd starts it
 //   keyhold-account --listen PATH   takes connections itself, for tests
 #include "channel.h"
 #include "crashpoint.h"
+#include "files.h"
 
+#include <fcntl.h>
 #include <poll.h>
 #include <pwd.h>
 #include <security/pam_appl.h>
 #include <shadow.h>
 #include <signal.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <syslog.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -45,13 +49,13 @@ int answer(int count, const pam_message **messages, pam_response **responses, vo
     return PAM_SUCCESS;
 }
 
-Status run(const char *user, const Secret &password, int (*call)(pam_handle_t *, int), int flags)
+Status check(const char *user, const Secret &password)
 {
     const pam_conv conversation{answer, const_cast<Secret *>(&password)};
     pam_handle_t *pam = nullptr;
     if (pam_start(Service, user, &conversation, &pam) != PAM_SUCCESS)
         return Status::Unavailable;
-    const int result = call(pam, flags | PAM_SILENT);
+    const int result = pam_authenticate(pam, PAM_SILENT | PAM_DISALLOW_NULL_AUTHTOK);
     pam_end(pam, result);
     switch (result) {
     case PAM_SUCCESS:
@@ -64,6 +68,69 @@ Status run(const char *user, const Secret &password, int (*call)(pam_handle_t *,
         syslog(LOG_WARNING, "PAM: %s", pam_strerror(nullptr, result));
         return Status::Unavailable;
     }
+}
+
+// Replaces the password field of the user in a file like /etc/shadow; every other byte stays. A file that does not
+// exist or does not know the user is as good as done.
+bool replaceHash(const char *path, const std::string &user, const std::string &hash)
+{
+    const Fd in(open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
+    if (!in)
+        return errno == ENOENT;
+    struct stat info;
+    if (fstat(in.get(), &info) != 0 || !S_ISREG(info.st_mode))
+        return false;
+    std::string text(size_t(info.st_size), '\0');
+    if (pread(in.get(), text.data(), text.size(), 0) != ssize_t(text.size()))
+        return false;
+    size_t line = 0;
+    while (line < text.size() && text.compare(line, user.size() + 1, user + ':') != 0) {
+        const size_t end = text.find('\n', line);
+        line = end == std::string::npos ? text.size() : end + 1;
+    }
+    if (line >= text.size())
+        return true;
+    const size_t begin = line + user.size() + 1;
+    const size_t end = text.find_first_of(":\n", begin);
+    if (end == std::string::npos || text[end] != ':')
+        return false;
+    // an account that was locked with its password behind the "!" stays locked
+    const std::string wanted = text[begin] == '!' && end - begin > 1 && text[begin + 1] != '!' ? '!' + hash : hash;
+    if (text.compare(begin, end - begin, wanted) == 0)
+        return true;
+    text.replace(begin, end - begin, wanted);
+
+    const std::string fresh = std::string(path) + ".keyhold";
+    unlink(fresh.c_str());
+    Fd out(open(fresh.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
+    const bool good = out && fchown(out.get(), info.st_uid, info.st_gid) == 0
+        && write(out.get(), text.data(), text.size()) == ssize_t(text.size()) && fchmod(out.get(), info.st_mode & 07777) == 0
+        && fsync(out.get()) == 0 && rename(fresh.c_str(), path) == 0;
+    if (!good) {
+        syslog(LOG_ERR, "%s: %m", path);
+        unlink(fresh.c_str());
+        return false;
+    }
+    return syncDirectoryOf(path);
+}
+
+Status setLogin(const std::string &user, const std::string &hash)
+{
+    // a hash of crypt(), nothing that could add a field or a line, or open the account
+    if (hash.size() < 20 || hash[0] != '$' || hash.find_first_of(":\n") != std::string::npos)
+        return Status::Invalid;
+    if (lckpwdf() != 0)
+        return Status::Unavailable;
+    CRASH_POINT("login-begin");
+    const bool changed = replaceHash("/etc/shadow", user, hash);
+    CRASH_POINT("login-changed");
+    bool copies = true;
+    if (changed) {
+        for (const char *copy : {"/etc/shadow-", "/var/backups/shadow.bak", "/var/backups/shadow-"})
+            copies = replaceHash(copy, user, hash) && copies;
+    }
+    ulckpwdf();
+    return changed && copies ? Status::Ok : Status::Unavailable;
 }
 
 // what PAM can take: text without a zero byte
@@ -95,21 +162,13 @@ Message handle(const Message &request)
         reply.add(Tag::HasPassword, has ? 1u : 0u);
         return reply;
     }
-    const Secret *pin = request.find(Tag::Pin);
-    if (request.is(Type::AccountCheck))
-        return fail(usable(pin) ? run(user.c_str(), *pin, pam_authenticate, PAM_DISALLOW_NULL_AUTHTOK) : Status::WrongPin);
-    if (request.is(Type::AccountChange)) {
-        const Secret *old = request.find(Tag::OldPin);
-        if (!usable(pin) || !usable(old))
-            return fail(Status::Invalid);
-        const Status allowed = run(user.c_str(), *old, pam_authenticate, PAM_DISALLOW_NULL_AUTHTOK);
-        if (allowed != Status::Ok)
-            return fail(allowed);
-        CRASH_POINT("account-before");
-        const Status changed = run(user.c_str(), *pin, pam_chauthtok, 0);
-        CRASH_POINT("account-after");
-        // WrongPin is about the old one only
-        return fail(changed == Status::WrongPin ? Status::Unavailable : changed);
+    if (request.is(Type::AccountCheck)) {
+        const Secret *password = request.find(Tag::Pin);
+        return fail(usable(password) ? check(user.c_str(), *password) : Status::WrongPin);
+    }
+    if (request.is(Type::AccountLogin)) {
+        const View hash = request.get(Tag::Hash);
+        return fail(setLogin(user, std::string(hash.begin(), hash.end())));
     }
     return fail(Status::Invalid);
 }

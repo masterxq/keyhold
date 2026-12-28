@@ -4,6 +4,7 @@
 #include "crashpoint.h"
 #include "files.h"
 
+#include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -13,6 +14,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <ctime>
 
 using namespace Qt::StringLiterals;
@@ -54,51 +56,22 @@ crypto::Cost costOf(const QJsonObject &object)
     return {uint32_t(object[u"passes"].toInteger()), uint32_t(object[u"memory-kib"].toInteger())};
 }
 
-QJsonObject pairJson(const crypto::LockedPair &pair)
-{
-    QJsonObject object = costJson(pair.cost, pair.salt);
-    object[u"public"] = encode(pair.publicKey);
-    object[u"secret"] = encode(pair.box);
-    return object;
-}
-
-bool readPair(const QJsonValue &value, std::optional<crypto::LockedPair> &out)
-{
-    if (value.isUndefined())
-        return true;
-    const QJsonObject object = value.toObject();
-    out = crypto::LockedPair{decode(object[u"public"]), costOf(object), decode(object[u"salt"]), decode(object[u"secret"])};
-    return out->valid();
-}
-
 QJsonObject wrapJson(const Wrap &wrap)
 {
-    QJsonObject object{{u"id"_s, QString::fromStdString(wrap.id)},
-                       {u"backend"_s, QString::fromStdString(wrap.backend)},
-                       {u"credential"_s, encode(wrap.credential)},
-                       {u"blob"_s, encode(wrap.blob)}};
-    if (!wrap.pinNote.empty())
-        object[u"pin-note"] = encode(wrap.pinNote);
-    if (wrap.pinUnknown)
-        object[u"pin-unknown"] = true;
-    if (!wrap.nextCredential.empty())
-        object[u"next-credential"] = encode(wrap.nextCredential);
-    return object;
+    return {{u"id"_s, QString::fromStdString(wrap.id)},
+            {u"backend"_s, QString::fromStdString(wrap.backend)},
+            {u"credential"_s, encode(wrap.credential)},
+            {u"blob"_s, encode(wrap.blob)}};
 }
 
-bool readWrap(const QJsonValue &value, std::optional<Wrap> &out)
+std::optional<Wrap> readWrap(const QJsonValue &value)
 {
-    if (value.isUndefined())
-        return true;
     const QJsonObject object = value.toObject();
-    out = Wrap{object[u"id"].toString().toStdString(),
-               object[u"backend"].toString().toStdString(),
-               decode(object[u"credential"]),
-               decode(object[u"blob"]),
-               decode(object[u"pin-note"]),
-               object[u"pin-unknown"].toBool(),
-               decode(object[u"next-credential"])};
-    return !out->id.empty() && !out->backend.empty() && out->backend.find('/') == std::string::npos;
+    Wrap wrap{object[u"id"].toString().toStdString(), object[u"backend"].toString().toStdString(), decode(object[u"credential"]),
+              decode(object[u"blob"])};
+    if (wrap.id.empty() || wrap.backend.empty() || wrap.backend.find('/') != std::string::npos)
+        return {};
+    return wrap;
 }
 
 Bytes contextOf(const std::string &app, const std::string &name)
@@ -112,6 +85,7 @@ Bytes contextOf(const std::string &app, const std::string &name)
     const View bytes = view(text);
     return {bytes.begin(), bytes.end()};
 }
+constexpr char WalletContext[] = "keyhold wallet";
 }
 
 const Key *User::find(const std::string &app, const std::string &name) const
@@ -133,29 +107,34 @@ std::optional<Secret> openKey(const Secret &wrappingKey, const Key &entry)
     return crypto::decrypt(wrappingKey, entry.box, contextOf(entry.app, entry.name));
 }
 
+Bytes boxWallet(const Secret &wrappingKey, const Secret &password)
+{
+    return crypto::encrypt(wrappingKey, password, view(WalletContext));
+}
+
+std::optional<Secret> openWallet(const Secret &wrappingKey, const User &user)
+{
+    return crypto::decrypt(wrappingKey, user.wallet, view(WalletContext));
+}
+
 Bytes serialize(const User &user)
 {
     QJsonObject root{{u"format"_s, Format}};
-    if (user.pin)
-        root[u"pin"] = pairJson(*user.pin);
-    if (user.pinNext)
-        root[u"pin-next"] = pairJson(*user.pinNext);
     QJsonObject wallet;
-    if (!user.wallet.empty())
-        wallet[u"sealed"] = encode(user.wallet);
-    if (!user.walletRecovery.empty())
-        wallet[u"recovery"] = encode(user.walletRecovery);
-    if (user.walletPlain)
+    if (user.walletPlain) {
         wallet[u"unprotected"] = encode(*user.walletPlain);
+    } else {
+        wallet[u"box"] = encode(user.wallet);
+        wallet[u"recovery"] = encode(user.walletRecovery);
+    }
     root[u"wallet"] = wallet;
     if (user.wrap)
         root[u"wrap"] = wrapJson(*user.wrap);
-    if (user.wrapBefore)
-        root[u"wrap-before"] = wrapJson(*user.wrapBefore);
     if (user.recovery) {
         QJsonObject recovery = costJson(user.recovery->cost, user.recovery->salt);
         recovery[u"public"] = encode(user.recovery->publicKey);
         recovery[u"created"] = qint64(user.recovery->created);
+        recovery[u"login"] = QString::fromStdString(user.recovery->loginHash);
         root[u"recovery"] = recovery;
     }
     QJsonArray keys;
@@ -184,26 +163,23 @@ std::optional<User> parse(View data)
     if (root[u"format"].toInt() != Format)
         return {};
     User user;
-    if (!readPair(root[u"pin"], user.pin) || !readPair(root[u"pin-next"], user.pinNext))
-        return {};
     const QJsonObject wallet = root[u"wallet"].toObject();
-    user.wallet = decode(wallet[u"sealed"]);
-    user.walletRecovery = decode(wallet[u"recovery"]);
-    if (const Bytes plain = decode(wallet[u"unprotected"]); !plain.empty())
+    if (const Bytes plain = decode(wallet[u"unprotected"]); !plain.empty()) {
+        // before the set-up there is nothing else
         user.walletPlain = Secret(View(plain));
-    // either a PIN and the sealed password, or the unprotected one and no PIN
-    if (user.walletPlain ? (user.pin || !user.wallet.empty()) : (!user.pin || user.wallet.empty()))
-        return {};
-    if (!readWrap(root[u"wrap"], user.wrap) || !readWrap(root[u"wrap-before"], user.wrapBefore))
-        return {};
-    if (root.contains(u"recovery")) {
-        const QJsonObject recovery = root[u"recovery"].toObject();
-        user.recovery = Recovery{decode(recovery[u"salt"]), costOf(recovery), decode(recovery[u"public"]),
-                                 recovery[u"created"].toInteger()};
-        if (user.recovery->publicKey.size() != crypto::KeySize || user.recovery->salt.size() != crypto::SaltSize
-            || !user.recovery->cost.sane())
-            return {};
+        return user;
     }
+    user.wallet = decode(wallet[u"box"]);
+    user.walletRecovery = decode(wallet[u"recovery"]);
+    if (user.wallet.empty() || user.walletRecovery.empty())
+        return {};
+    user.wrap = readWrap(root[u"wrap"]);
+    const QJsonObject recovery = root[u"recovery"].toObject();
+    user.recovery = Recovery{decode(recovery[u"salt"]), costOf(recovery), decode(recovery[u"public"]),
+                             recovery[u"created"].toInteger(), recovery[u"login"].toString().toStdString()};
+    if (user.recovery->publicKey.size() != crypto::KeySize || user.recovery->salt.size() != crypto::SaltSize
+        || !user.recovery->cost.sane() || user.recovery->loginHash.find_first_of(":\n") != std::string::npos)
+        return {};
     const QJsonArray keys = root[u"keys"].toArray();
     for (const QJsonValue &value : keys) {
         const QJsonObject object = value.toObject();
@@ -243,6 +219,11 @@ std::string Directory::file(uint32_t uid, const std::string &suffix) const
     return m_path + '/' + std::to_string(uid) + suffix + ".json";
 }
 
+std::string Directory::accountFile(uint32_t uid) const
+{
+    return m_path + "/accounts/" + std::to_string(uid);
+}
+
 Load Directory::load(uint32_t uid, User &user) const
 {
     bool found = false;
@@ -259,8 +240,10 @@ Load Directory::load(uint32_t uid, User &user) const
             return Load::Ok;
         }
     }
+    // an account that is set up has a store, or had one
+    found = found || access(accountFile(uid).c_str(), F_OK) == 0;
     if (found)
-        qCWarning(lcStore) << "store of user" << uid << "is damaged";
+        qCWarning(lcStore) << "store of user" << uid << "is damaged or gone";
     return found ? Load::Damaged : Load::None;
 }
 
@@ -288,17 +271,53 @@ bool Directory::save(uint32_t uid, const User &user, Previous previous)
 
 bool Directory::archive(uint32_t uid)
 {
-    auto data = readFile(file(uid));
-    if (!data)
-        data = readFile(file(uid, ".previous"));
-    if (!data)
-        return access(file(uid).c_str(), F_OK) != 0; // nothing there is nothing lost
+    User user;
+    const Load found = load(uid, user);
+    if (found == Load::None)
+        return true;
+    Bytes data;
+    if (found == Load::Ok) {
+        if (user.wrap)
+            user.wrap->credential.clear();
+        data = serialize(user);
+    } else if (const auto damaged = readFile(file(uid))) {
+        data = *damaged;
+    } else {
+        return access(file(uid).c_str(), F_OK) != 0; // gone, nothing to keep
+    }
     const std::string stamp = '.' + std::to_string(time(nullptr));
     for (int i = 0; i < 100; ++i) {
         const std::string path = file(uid, i ? stamp + '-' + std::to_string(i) : stamp);
         if (access(path.c_str(), F_OK) != 0)
-            return replaceFile(path, *data);
+            return replaceFile(path, data);
     }
     return false;
+}
+
+std::vector<uint32_t> Directory::users() const
+{
+    std::vector<uint32_t> result;
+    const QStringList names = QDir(QString::fromStdString(m_path)).entryList({u"*.json"_s}, QDir::Files);
+    for (const QString &name : names) {
+        bool number = false;
+        const uint uid = QStringView(name).chopped(5).toUInt(&number);
+        if (number)
+            result.push_back(uid);
+    }
+    return result;
+}
+
+bool Directory::mark(uint32_t uid) const
+{
+    const std::string directory = m_path + "/accounts";
+    // seen by everyone, unlike the store beside it
+    if ((mkdir(directory.c_str(), 0755) != 0 && errno != EEXIST) || chmod(directory.c_str(), 0755) != 0
+        || chmod(m_path.c_str(), 0711) != 0)
+        return false;
+    const std::string path = accountFile(uid);
+    if (access(path.c_str(), F_OK) == 0)
+        return true;
+    const Fd fd(::open(path.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0644));
+    return fd && fchmod(fd.get(), 0644) == 0 && syncDirectoryOf(path);
 }
 }

@@ -14,7 +14,7 @@ LimitMEMLOCK=8M
 MemorySwapMax=0
 # replaces /etc/shadow
 ProtectSystem=strict
-ReadWritePaths=/etc
+ReadWritePaths=/etc -/var/backups
 CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_AUDIT_WRITE
 NoNewPrivileges=yes
 ProtectHome=yes

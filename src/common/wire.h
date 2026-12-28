@@ -24,13 +24,15 @@ enum class Type : uint16_t {
     CancelOperation = 8,
     // backend to keyholdd, while an operation waits for a finger
     FingerEvent = 0x20,
-    // pam_keyhold to keyholdd, no reply
-    Unlock = 0x100,
-    PinChanged = 0x101, ///< with OldPin where the program that changed it knew it
+    // pam_keyhold to keyholdd; Login and ChangePin are answered twice: Working at once, then the reply
+    Login = 0x100, ///< User, Pin: a PIN or a code
+    ChangePin = 0x101, ///< User, OldPin, Pin
+    Prepare = 0x102, ///< User, Pin that pam_unix accepted; no reply
+    Working = 0x110,
     // keyholdd to keyhold-account
     AccountState = 0x200,
     AccountCheck = 0x201,
-    AccountChange = 0x202,
+    AccountLogin = 0x202, ///< User, Hash: what /etc/shadow has to contain
     // the state keyholdd leaves with systemd for its next start
     Session = 0x300,
     Reply = 0x8000, ///< set in the type of an answer
@@ -64,6 +66,7 @@ enum class Tag : uint16_t {
     Handle = 40,
     // from keyhold-account
     HasPassword = 48, ///< u32, 0 or 1
+    Hash = 49,
 };
 
 enum class Status : uint32_t {

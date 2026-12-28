@@ -162,8 +162,8 @@ Every call with a PIN checks it, so any program of the user may call. Those mark
 | `GetStatus() -> a{sv}`, signal `StatusChanged()` | `set-up` (b); `prepared` (b): `BeginPreparedSetup` works; `unlocked` (b); `recovery-created` (x); `problem` (s): empty, `lost` (the backend forgot, or the store is damaged; `Restore` ends it, whatever stays in `lost-keys`) or `hardware` (the PIN cannot be checked right now); `new-pin` (b): the backend answers, so `Restore` can set a new PIN now; `code-known` (b): unlocked with the code within the last half hour, `Restore` takes an empty one; `lost-keys` (a(ss) application id, key); `backend` (s), the one in use; `default-backend` (s), the one for new set-ups |
 | `BeginRecovery(h pin) -> h` | a new code. Before the set-up the PIN is the password of the account, or becomes the PIN if it has none. An account whose password field can never match (`!`, `*`) has no way in here: `WrongPin`. `Unsupported`: the login does not ask keyhold |
 | `BeginPreparedSetup() -> h` * | the same with the PIN of the last unlock, so that the page with the code does not ask |
-| `ConfirmRecovery()` | the code was shown: it is valid now and the one before is not; an account is set up by this. Without it nothing changed, a restart forgets the code, and the next `Begin...` makes another |
-| `CancelRecovery()` | |
+| `ConfirmRecovery(h code)` | this code was shown: it is valid now and the one before is not; an account is set up by this. Without it nothing changed, a restart forgets the code, and the next `Begin...` makes another. `NotFound`: this code will never be valid, as another one took its place or the service started again; the page has to say so and to show a new one |
+| `CancelRecovery(h code)` | gives this code up, no other |
 | `CheckCode(h code) -> b` | typing errors only |
 | `ChangePin(h old, h new)` | one write; `Unavailable` while the backend is silent |
 | `Restore(h code, h pin) -> a{sv}` | sets this PIN and brings back what was lost: `wallet` (b), `restored` (u), `not-restored` (u). An empty code * after an unlock with it. Always in the backend in use; `Unavailable` while that is silent (`new-pin` false) |

@@ -120,7 +120,8 @@ class View(QObject):
 
     def show_code(self, fd):
         with os.fdopen(fd.take()) as f:
-            self.set(page="code", error="", code=f.read())
+            self.shown_code = f.read()
+        self.set(page="code", error="", code=self.shown_code)
 
     @pyqtSlot(str)
     def beginRecovery(self, pin):
@@ -133,7 +134,7 @@ class View(QObject):
     def shown(self):
         if MISTAKE == "asks-the-code-back" and self.state["page"] == "code":
             return self.set(page="confirm", code="")
-        self.settings().ConfirmRecovery()
+        self.settings().ConfirmRecovery(give(self.shown_code))
         QTimer.singleShot(200, QGuiApplication.quit)
 
     @pyqtSlot(str)

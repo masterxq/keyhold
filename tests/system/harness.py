@@ -351,7 +351,7 @@ class System:
         settings = self.client("/usr/bin/noentry", uid)
         reply = settings.setting("BeginRecovery", pin)
         equal(error(reply), None, "BeginRecovery")
-        equal(error(settings.setting("ConfirmRecovery")), None, "ConfirmRecovery")
+        equal(error(settings.setting("ConfirmRecovery", reply["result"][0]["secret"])), None, "ConfirmRecovery")
         settings.close()
         self.code = reply["result"][0]["secret"]
         return self.code

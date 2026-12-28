@@ -99,8 +99,8 @@ public Q_SLOTS:
     void ChangePin(const QDBusUnixFileDescriptor &old_pin, const QDBusUnixFileDescriptor &new_pin, const QDBusMessage &call);
     QDBusUnixFileDescriptor BeginRecovery(const QDBusUnixFileDescriptor &pin, const QDBusMessage &call);
     QDBusUnixFileDescriptor BeginPreparedSetup(const QDBusMessage &call);
-    void ConfirmRecovery(const QDBusMessage &call);
-    void CancelRecovery(const QDBusMessage &call);
+    void ConfirmRecovery(const QDBusUnixFileDescriptor &code, const QDBusMessage &call);
+    void CancelRecovery(const QDBusUnixFileDescriptor &code, const QDBusMessage &call);
     bool CheckCode(const QDBusUnixFileDescriptor &code, const QDBusMessage &call);
     QVariantMap Restore(const QDBusUnixFileDescriptor &code, const QDBusUnixFileDescriptor &pin, const QDBusMessage &call);
     void StartOver(const QDBusUnixFileDescriptor &pin, const QDBusMessage &call);

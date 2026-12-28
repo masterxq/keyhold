@@ -83,6 +83,7 @@ struct Vault::Session {
     time_t codeUntil = 0;
 
     struct Draft {
+        Secret code; ///< so that no other one than the user saw becomes valid
         store::Recovery recovery;
         Secret wrappingKey;
         std::optional<store::Wrap> wrap; ///< of the set-up
@@ -662,7 +663,7 @@ Answer Vault::draftRecovery(uint32_t uid, User &user, const Secret &pin, Secret 
             return answer;
         draft.wrap = user.wrap;
     }
-    const Secret code = code::generate();
+    Secret code = code::generate();
     draft.recovery.salt = crypto::randomBytes(crypto::SaltSize);
     draft.recovery.cost = crypto::codeCost();
     const auto pair = code::keyPair(code, draft.recovery.salt, draft.recovery.cost);
@@ -672,6 +673,7 @@ Answer Vault::draftRecovery(uint32_t uid, User &user, const Secret &pin, Secret 
     draft.recovery.publicKey = pair->publicKey;
     draft.until = time(nullptr) + DraftSeconds;
     shownCode = code::format(code);
+    draft.code = std::move(code);
     sessionOf(uid).draft = std::move(draft);
     return {};
 }
@@ -714,25 +716,36 @@ Answer Vault::beginPreparedSetup(uint32_t uid, Secret &shownCode)
     return draftRecovery(uid, user, pin, shownCode);
 }
 
-Answer Vault::confirmRecovery(uint32_t uid)
+bool Vault::isDraft(uint32_t uid, const Secret &shownCode)
+{
+    const Session &session = sessionOf(uid);
+    const auto shown = code::parse(shownCode);
+    return shown && session.draft && session.draft->code.equals(*shown);
+}
+
+Answer Vault::confirmRecovery(uint32_t uid, const Secret &shownCode)
 {
     Session &session = sessionOf(uid);
-    if (!session.draft)
+    User user;
+    if (m_directory.load(uid, user) == Load::Damaged)
+        return {Result::Unavailable};
+    if (!isDraft(uid, shownCode))
         return {Result::NotFound};
     const Session::Draft &draft = *session.draft;
-    User user;
-    if (m_directory.load(uid, user) == Load::Damaged || user.setUp() == draft.wrap.has_value())
-        return {Result::Unavailable};
     std::optional<Secret> wallet;
-    if (user.setUp()) {
+    if (user.setUp() == draft.wrap.has_value()) {
+        // set up in another way meanwhile
+    } else if (user.setUp()) {
         wallet = store::openWallet(draft.wrappingKey, user);
     } else {
         user.wrap = draft.wrap;
         wallet = user.walletPlain ? std::move(user.walletPlain) : newWalletPassword();
         user.walletPlain.reset();
     }
-    if (!wallet)
-        return {Result::Unavailable}; // restored meanwhile
+    if (!wallet) { // or restored: this code will never fit
+        session.draft.reset();
+        return {Result::NotFound};
+    }
     user.account = m_account.name(uid);
     user.recovery = draft.recovery;
     user.recovery->created = time(nullptr);
@@ -768,9 +781,10 @@ Answer Vault::confirmRecovery(uint32_t uid)
     return {};
 }
 
-void Vault::cancelRecovery(uint32_t uid)
+void Vault::cancelRecovery(uint32_t uid, const Secret &shownCode)
 {
-    sessionOf(uid).draft.reset();
+    if (isDraft(uid, shownCode))
+        sessionOf(uid).draft.reset();
 }
 
 Answer Vault::changePin(uint32_t uid, const Secret &old, const Secret &pin)

@@ -167,7 +167,7 @@ def setup_crash(bench):
         p.root("rm -rf /home/phone/.local/share/kwalletd; echo phone:%s | chpasswd -c YESCRYPT" % PIN)
         code = p.settings("BeginRecovery", PIN)["value"]
         p.crash_at(point)
-        p.settings("ConfirmRecovery")
+        p.settings("ConfirmRecovery", code)
         time.sleep(1)
         if p.root("test -e %s && echo no || echo yes" % CRASH_FILE).stdout.strip() == "no":
             p.root("rm -f " + CRASH_FILE)

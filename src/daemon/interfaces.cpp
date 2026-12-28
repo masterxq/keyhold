@@ -245,24 +245,24 @@ QDBusUnixFileDescriptor SettingsAdaptor::BeginPreparedSetup(const QDBusMessage &
     return {};
 }
 
-void SettingsAdaptor::ConfirmRecovery(const QDBusMessage &message)
+void SettingsAdaptor::ConfirmRecovery(const QDBusUnixFileDescriptor &code, const QDBusMessage &message)
 {
     work(
-        message, {},
-        [](Vault &vault, Setter who, const std::vector<Secret> &) {
-            return Plain{vault.confirmRecovery(who.uid)};
+        message, {code},
+        [](Vault &vault, Setter who, const std::vector<Secret> &secrets) {
+            return Plain{vault.confirmRecovery(who.uid, secrets[0])};
         },
         [service = m_service](const Plain &, const QDBusMessage &call) {
             service->reply(call);
         });
 }
 
-void SettingsAdaptor::CancelRecovery(const QDBusMessage &message)
+void SettingsAdaptor::CancelRecovery(const QDBusUnixFileDescriptor &code, const QDBusMessage &message)
 {
     work(
-        message, {},
-        [](Vault &vault, Setter who, const std::vector<Secret> &) {
-            vault.cancelRecovery(who.uid);
+        message, {code},
+        [](Vault &vault, Setter who, const std::vector<Secret> &secrets) {
+            vault.cancelRecovery(who.uid, secrets[0]);
             return Plain{};
         },
         [service = m_service](const Plain &, const QDBusMessage &call) {

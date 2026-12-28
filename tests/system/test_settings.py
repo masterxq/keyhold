@@ -72,12 +72,13 @@ def set_up_without_asking_for_the_pin(system):
     # shown, but the page was closed or the machine lost its power
     system.restart()
     equal((page.status()["set-up"], shadow("user") == before), (False, True))
-    equal(error(page.setting("ConfirmRecovery")), "NotFound")
+    equal(error(page.setting("ConfirmRecovery", code)), "NotFound")
     equal(system.login()[0], 0)
     wait_for(lambda: page.status()["prepared"])
     second = page.setting("BeginPreparedSetup")["result"][0]["secret"]
     check(code != second)
-    equal(error(page.setting("ConfirmRecovery")), None)
+    equal(error(page.setting("ConfirmRecovery", code)), "NotFound")
+    equal(error(page.setting("ConfirmRecovery", second)), None)
     check(page.status()["set-up"] and not page.status()["prepared"])
     equal(wallet(system), password)
     equal((system.login()[0], system.login(second)[0], system.login(code)[0]), (0, 0, 7))
@@ -245,6 +246,22 @@ def login_that_does_not_ask_keyhold(system):
     equal(system.login()[0], 0)
 
 
+def two_pages_with_a_code(system):
+    """Whatever another program does: done on a page makes the code of this page valid, or says that it is not."""
+    page, other = system.client("/usr/bin/testsettings"), system.client("/usr/bin/noentry")
+
+    def begin(client):
+        return client.setting("BeginRecovery", PIN)["result"][0]["secret"]
+    for _ in range(2):  # the set-up, and a new code
+        first = begin(page)
+        equal(error(other.setting("CancelRecovery", "0000-0000-0000")), None)
+        second = begin(other)
+        equal(error(page.setting("ConfirmRecovery", first)), "NotFound")
+        page.setting("CancelRecovery", first)
+        equal(error(other.setting("ConfirmRecovery", second)), None)
+        equal([system.login(text)[0] for text in (PIN, second, first)], [0, 0, 7])
+
+
 def crash_points():
     return subprocess.run([f"{BUILD}/keyholdd", "--crash-points"], capture_output=True, text=True, check=True).stdout.split()
 
@@ -259,7 +276,7 @@ def crash_while_the_code_is_made(system):
         reply = settings.setting("BeginRecovery", PIN)
         shown = reply["result"][0]["secret"] if "result" in reply else None
         if shown:
-            settings.setting("ConfirmRecovery")
+            settings.setting("ConfirmRecovery", shown)
         system.stop_daemon()
         if os.path.exists(f"{RUN}/crash-at"):
             os.unlink(f"{RUN}/crash-at")
@@ -446,6 +463,6 @@ def start_over(system):
     check(any(name.count(".") == 2 and "previous" not in name for name in os.listdir(STATE)), "the store before is kept")
 
 
-main([status, set_up_without_asking_for_the_pin, the_pin_is_nowhere, pin_change, guessing_through_the_settings, locked_account,
+main([status, set_up_without_asking_for_the_pin, the_pin_is_nowhere, pin_change, guessing_through_the_settings, locked_account, two_pages_with_a_code,
       number_of_a_deleted_user, login_that_does_not_ask_keyhold,
       crash_while_the_code_is_made, crash_during_a_pin_change, recovery, forgotten_pin, another_backend, offline_tool, command_line, start_over], sys.argv[1:])

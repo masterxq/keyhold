@@ -683,11 +683,11 @@ class Daemon(dbus.service.Object):
         self.pending_code[uid] = (code, pin, crypt_text(code))
         return give(code)
 
-    @dbus.service.method(SETTINGS, sender_keyword="sender")
-    def ConfirmRecovery(self, sender=None):
+    @dbus.service.method(SETTINGS, in_signature="h", sender_keyword="sender")
+    def ConfirmRecovery(self, shown, sender=None):
         uid, _ = self.caller(sender)
-        if uid not in self.pending_code:
-            raise Error("InvalidArgument")
+        if self.pending_code.get(uid, [None])[0] != take(shown):
+            raise Error("NotFound")
         code, pin, stored = self.pending_code.pop(uid)
         data, record = self.record(uid)
         old = record["codes"] if MISTAKE == "old-code-works" else []
@@ -706,9 +706,11 @@ class Daemon(dbus.service.Object):
         die_at("setup-done")
         self.StatusChanged()
 
-    @dbus.service.method(SETTINGS, sender_keyword="sender")
-    def CancelRecovery(self, sender=None):
-        self.pending_code.pop(self.caller(sender)[0], None)
+    @dbus.service.method(SETTINGS, in_signature="h", sender_keyword="sender")
+    def CancelRecovery(self, shown, sender=None):
+        uid, _ = self.caller(sender)
+        if self.pending_code.get(uid, [None])[0] == take(shown):
+            del self.pending_code[uid]
 
     @dbus.service.method(SETTINGS, in_signature="h", out_signature="b")
     def CheckCode(self, code):

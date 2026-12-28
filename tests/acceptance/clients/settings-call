@@ -9,7 +9,7 @@ import sys
 import dbus
 
 NAME, PATH = "io.github.masterxq.Keyhold1", "/io/github/masterxq/Keyhold1"
-SIGNATURES = {"GetStatus": "", "ChangePin": "hh", "BeginRecovery": "h", "ConfirmRecovery": "", "BeginPreparedSetup": "", "CancelRecovery": "",
+SIGNATURES = {"GetStatus": "", "ChangePin": "hh", "BeginRecovery": "h", "ConfirmRecovery": "h", "BeginPreparedSetup": "", "CancelRecovery": "h",
               "CheckCode": "h", "Restore": "hh", "StartOver": "h", "GetPassword": ""}
 
 

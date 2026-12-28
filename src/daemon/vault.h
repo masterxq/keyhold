@@ -137,11 +137,12 @@ public:
     };
     Status status(uint32_t uid);
 
-    /// A new code, valid once confirmRecovery() says that it was shown. The first one sets the account up.
+    /// A new code, valid once confirmRecovery() says that this one was shown. The first one sets the account up.
     Answer beginRecovery(uint32_t uid, const Secret &pin, Secret &shownCode);
     Answer beginPreparedSetup(uint32_t uid, Secret &shownCode);
-    Answer confirmRecovery(uint32_t uid);
-    void cancelRecovery(uint32_t uid);
+    /// NotFound: another code took its place, or it was given up.
+    Answer confirmRecovery(uint32_t uid, const Secret &shownCode);
+    void cancelRecovery(uint32_t uid, const Secret &shownCode);
 
     Answer changePin(uint32_t uid, const Secret &old, const Secret &pin);
 
@@ -191,6 +192,8 @@ private:
 
     /// The pair of a text that is the valid code of this store.
     std::optional<crypto::KeyPair> codeOf(const User &user, const Secret &text) const;
+    /// Whether this is the code that waits for its confirmation.
+    bool isDraft(uint32_t uid, const Secret &shownCode);
     Answer draftRecovery(uint32_t uid, User &user, const Secret &pin, Secret &shownCode);
 
     Answer check(uint32_t uid, const User &user, const KeyRequest &request);

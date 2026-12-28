@@ -236,7 +236,7 @@ struct Bench {
     {
         Secret shown;
         CHECK(vault->beginRecovery(Uid, pin(with), shown).ok());
-        CHECK(vault->confirmRecovery(Uid).ok());
+        CHECK(vault->confirmRecovery(Uid, shown).ok());
         return std::string(shown.text());
     }
     bool stateContains(const std::string &text)
@@ -270,7 +270,7 @@ TEST(before_the_set_up_nothing_changes)
     CHECK(bench.vault->beginRecovery(Uid, pin("1111"), shown).ok());
     CHECK(!bench.vault->status(Uid).setUp && bench.wallet() == wallet);
     bench.restart();
-    CHECK(bench.vault->confirmRecovery(Uid).result == Result::NotFound);
+    CHECK(bench.vault->confirmRecovery(Uid, shown).result == Result::NotFound);
     CHECK(bench.wallet() == wallet && bench.account.login.empty() && bench.letsIn("1111"));
     // no hardware, no set-up
     bench.control("tee off");
@@ -309,7 +309,7 @@ TEST(set_up_with_the_pin_of_the_last_login)
     CHECK(!bench.vault->status(Uid).prepared);
     bench.vault->prepareSetup(Uid, pin("1111"));
     CHECK(bench.vault->status(Uid).prepared);
-    CHECK(bench.vault->beginPreparedSetup(Uid, shown).ok() && bench.vault->confirmRecovery(Uid).ok());
+    CHECK(bench.vault->beginPreparedSetup(Uid, shown).ok() && bench.vault->confirmRecovery(Uid, shown).ok());
     CHECK(!bench.vault->status(Uid).prepared && bench.unlock("1111") == Result::Ok);
     CHECK(bench.vault->beginPreparedSetup(Uid, shown).result == Result::Exists);
 
@@ -659,7 +659,7 @@ TEST(crash_during_the_set_up)
             Secret shown;
             bench.vault->beginRecovery(Uid, pin("1111"), shown);
             code = shown.text();
-            bench.vault->confirmRecovery(Uid);
+            bench.vault->confirmRecovery(Uid, shown);
         },
         [&](Bench &bench, const std::string &point) {
             // even before keyhold runs again
@@ -808,8 +808,8 @@ TEST(new_code_ends_the_old_one)
     const std::string key = bench.create("1111");
     Secret unconfirmed;
     CHECK(bench.vault->beginRecovery(Uid, pin("1111"), unconfirmed).ok());
-    bench.vault->cancelRecovery(Uid);
-    CHECK(bench.vault->confirmRecovery(Uid).result == Result::NotFound);
+    bench.vault->cancelRecovery(Uid, unconfirmed);
+    CHECK(bench.vault->confirmRecovery(Uid, unconfirmed).result == Result::NotFound);
     CHECK(bench.unlock(first) == Result::Ok);
     const std::string second = bench.code("1111");
     CHECK(bench.unlock(first) == Result::WrongPin && bench.unlock(second) == Result::Ok);
@@ -820,6 +820,34 @@ TEST(new_code_ends_the_old_one)
     bench.restart();
     CHECK(bench.vault->restore(Uid, pin(second), pin("1111"), restored).ok() && restored.keys == 1);
     CHECK(bench.get("1111") == key);
+}
+
+TEST(only_the_code_that_was_shown)
+{
+    for (const bool setUp : {false, true}) {
+        Bench bench;
+        const std::string wallet = bench.wallet();
+        if (setUp)
+            bench.code("1111");
+        // two pages
+        Secret first;
+        Secret second;
+        CHECK(bench.vault->beginRecovery(Uid, pin("1111"), first).ok());
+        CHECK(bench.vault->beginRecovery(Uid, pin("1111"), second).ok());
+        CHECK(bench.vault->confirmRecovery(Uid, first).result == Result::NotFound);
+        CHECK(bench.vault->confirmRecovery(Uid, {}).result == Result::NotFound);
+        CHECK(bench.vault->status(Uid).setUp == setUp && !bench.letsIn(std::string(first.text())));
+        bench.vault->cancelRecovery(Uid, first); // not its own any more
+        CHECK(bench.vault->confirmRecovery(Uid, second).ok());
+        CHECK(bench.vault->confirmRecovery(Uid, second).result == Result::NotFound);
+        CHECK(bench.letsIn(std::string(second.text())) && !bench.letsIn(std::string(first.text())));
+        // the store changed under it
+        CHECK(bench.vault->beginRecovery(Uid, pin("1111"), first).ok());
+        Vault::Restored restored;
+        CHECK(bench.vault->restore(Uid, second, pin("2222"), restored).ok());
+        CHECK(bench.vault->confirmRecovery(Uid, first).result == Result::NotFound);
+        CHECK(bench.letsIn(std::string(second.text())) && bench.letsIn("2222") && bench.wallet() == wallet);
+    }
 }
 
 TEST(crash_while_the_code_changes)
@@ -836,7 +864,7 @@ TEST(crash_while_the_code_changes)
             Secret shown;
             bench.vault->beginRecovery(Uid, pin("1111"), shown);
             second = shown.text();
-            bench.vault->confirmRecovery(Uid);
+            bench.vault->confirmRecovery(Uid, shown);
         },
         [&](Bench &bench, const std::string &) {
             bench.restart();

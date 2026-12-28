@@ -181,8 +181,9 @@ int newCode(const char *question)
            reinterpret_cast<const char *>(shown.data()));
     fflush(stdout);
     ask("Press Enter when it is written down");
-    if (!good(call(u"ConfirmRecovery"_s)))
-        return 1;
+    shown.shrink(size_t(size));
+    if (!good(call(u"ConfirmRecovery"_s, {pass(shown)})))
+        return fail(u"The code above is not valid; make another one"_s);
     puts("This code is valid from now on.");
     return 0;
 }

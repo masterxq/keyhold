@@ -105,7 +105,7 @@ class KeyholdPhone(Phone):
         r = self.settings("BeginRecovery", pin)
         if r["result"] != "ok" or not re.fullmatch(CODE, r["value"]):
             raise Failure("a recovery code of three groups is made: %s" % r)
-        done = self.settings("ConfirmRecovery")
+        done = self.settings("ConfirmRecovery", r["value"])
         if done["result"] != "ok":
             raise Failure("the code is taken over: %s" % done)
         return r["value"]

@@ -26,8 +26,10 @@ Real parts take their place:
 
     KEYHOLD_ACCEPTANCE_DEBS=DIR            folder with packages to install, and the program keyhold-simulator
     KEYHOLD_ACCEPTANCE_STANDIN="wallet ui" parts that still are stand-ins (service, wallet, ui); default with packages: none
-
     KEYHOLD_ACCEPTANCE_SIGMO=DIR           folder with the program sigmo, and in lib/ what it needs beyond Debian testing
+
+The package has to be built with `-DBUILD_TESTING=ON -DTEST_POINTS=ON`: the crash cases need the crash points, and
+`keyhold-simulator` stands in for the secure hardware and the finger sensor.
 
 Some cases are marked in `--list`: `[service]` runs only with the real service, `[sigmo]` only with that folder, `[packages]`
 only without any stand-in. `[standin-red]` is red with the unmodified kwalletd6, which blocks while a program waits.

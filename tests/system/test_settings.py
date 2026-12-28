@@ -223,6 +223,28 @@ def number_of_a_deleted_user(system):
         subprocess.run(["useradd", "-m", "-u", "1001", "other"], check=True)
 
 
+def login_that_does_not_ask_keyhold(system):
+    """An administrator changed the PAM files: after a set-up the PIN would open nothing."""
+    page = system.client("/usr/bin/testsettings")
+    system.login()
+    wait_for(lambda: page.status()["prepared"])
+    before = shadow("user")
+    with open("/etc/pam.d/login-test") as file:
+        stack = file.read()
+    try:
+        for changed in (stack.replace("auth [success=2 auth_err=die", "#auth [success=2 auth_err=die"), "auth required pam_unix.so\n"):
+            with open("/etc/pam.d/login-test", "w") as file:
+                file.write(changed)
+            equal(error(page.setting("BeginRecovery", PIN)), "Unsupported")
+            equal(error(page.setting("BeginPreparedSetup")), "Unsupported")
+    finally:
+        with open("/etc/pam.d/login-test", "w") as file:
+            file.write(stack)
+    equal((page.status()["set-up"], shadow("user"), system.login()[0]), (False, before, 0))
+    system.set_up()
+    equal(system.login()[0], 0)
+
+
 def crash_points():
     return subprocess.run([f"{BUILD}/keyholdd", "--crash-points"], capture_output=True, text=True, check=True).stdout.split()
 
@@ -425,5 +447,5 @@ def start_over(system):
 
 
 main([status, set_up_without_asking_for_the_pin, the_pin_is_nowhere, pin_change, guessing_through_the_settings, locked_account,
-      number_of_a_deleted_user,
+      number_of_a_deleted_user, login_that_does_not_ask_keyhold,
       crash_while_the_code_is_made, crash_during_a_pin_change, recovery, forgotten_pin, another_backend, offline_tool, command_line, start_over], sys.argv[1:])

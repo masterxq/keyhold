@@ -59,6 +59,8 @@ bool Config::read(const std::string &path)
             unlockSocket = value;
         else if (key == "AccountSocket")
             accountSocket = value;
+        else if (key == "LoginStack")
+            loginStack = value;
         else if (key == "Agents")
             agents = list(value);
         else if (key == "Wallets")
@@ -71,5 +73,29 @@ bool Config::read(const std::string &path)
             fprintf(stderr, "%s: %s is not understood\n", path.c_str(), key.c_str());
     }
     return true;
+}
+
+bool Config::loginAsks() const
+{
+    std::ifstream in(loginStack);
+    if (!in)
+        return true;
+    std::string line;
+    while (std::getline(in, line)) {
+        std::istringstream words(line.substr(0, line.find('#')));
+        std::string word;
+        if (!(words >> word) || (word != "auth" && word != "-auth"))
+            continue;
+        bool ours = false;
+        while (words >> word) {
+            if (word.ends_with("pam_keyhold.so"))
+                ours = true;
+            else if (word == "prepare")
+                ours = false;
+        }
+        if (ours)
+            return true;
+    }
+    return false;
 }
 }

@@ -26,6 +26,7 @@ enum class Result {
     BadCode,
     WrongCode,
     Denied, ///< not for this program
+    Unsupported, ///< the login of the system does not ask keyhold
 };
 
 struct Answer {
@@ -54,6 +55,8 @@ struct Settings {
     std::function<void(uint32_t uid)> walletOpened;
     /// What it opened was of an earlier account with this user id.
     std::function<void(uint32_t uid)> walletClosed;
+    /// Whether the login of the system asks keyhold. Not set: it does.
+    std::function<bool()> loginAsks;
 };
 
 /// Everything keyhold does with secrets, one user at a time and without a user interface. Calls block (Argon2, the

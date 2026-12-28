@@ -107,6 +107,10 @@ and behind the whole block, for accounts that are not set up yet, so that the pa
 
 Whether an account is set up is told by a file anyone may see, `/var/lib/keyhold/accounts/<uid>`.
 
+keyholdd looks for the first line in the file `LoginStack=` (default `/etc/pam.d/common-auth`) before it makes the first code.
+An administrator who changed that file has to add it: without it the PIN would open nothing after the set-up, so that is
+`Unsupported` and changes nothing. A system without such a file is laid out in another way and is taken at its word.
+
 | Situation | Result | What the program shows |
 |---|---|---|
 | account not set up | ignore without asking anything, `pam_unix` decides | as without keyhold |
@@ -156,7 +160,7 @@ Every call with a PIN checks it, so any program of the user may call. Those mark
 | Member | Meaning |
 |---|---|
 | `GetStatus() -> a{sv}`, signal `StatusChanged()` | `set-up` (b); `prepared` (b): `BeginPreparedSetup` works; `unlocked` (b); `recovery-created` (x); `problem` (s): empty, `lost` (the backend forgot, or the store is damaged; `Restore` ends it, whatever stays in `lost-keys`) or `hardware` (the PIN cannot be checked right now); `new-pin` (b): the backend answers, so `Restore` can set a new PIN now; `code-known` (b): unlocked with the code within the last half hour, `Restore` takes an empty one; `lost-keys` (a(ss) application id, key); `backend` (s), the one in use; `default-backend` (s), the one for new set-ups |
-| `BeginRecovery(h pin) -> h` | a new code. Before the set-up the PIN is the password of the account, or becomes the PIN if it has none |
+| `BeginRecovery(h pin) -> h` | a new code. Before the set-up the PIN is the password of the account, or becomes the PIN if it has none. An account whose password field can never match (`!`, `*`) has no way in here: `WrongPin`. `Unsupported`: the login does not ask keyhold |
 | `BeginPreparedSetup() -> h` * | the same with the PIN of the last unlock, so that the page with the code does not ask |
 | `ConfirmRecovery()` | the code was shown: it is valid now and the one before is not; an account is set up by this. Without it nothing changed, a restart forgets the code, and the next `Begin...` makes another |
 | `CancelRecovery()` | |
@@ -166,7 +170,7 @@ Every call with a PIN checks it, so any program of the user may call. Those mark
 | `StartOver(h pin)` | gives up application keys that are lost |
 | `SwitchBackend(u uid, h text, h pin) -> a{sv}` | root only (`keyholdctl switch-backend`): moves the account to the default backend in one write. With the PIN, which stays, or with the code and a new PIN. Answers as `Restore`; `Exists` if it is there already |
 
-Errors: those above and `WrongPin`, `LockedOut` (message: seconds), `BadCode` (typing error), `WrongCode`.
+Errors: those above and `WrongPin`, `LockedOut` (message: seconds), `BadCode` (typing error), `WrongCode`, `Unsupported` (nothing was changed, see Login).
 
 ## Backend protocol
 

@@ -14,6 +14,7 @@ struct Config {
     std::string stateDirectory = "/var/lib/keyhold";
     std::string unlockSocket = "/run/keyhold/unlock.sock";
     std::string accountSocket = "/run/keyhold/account.sock";
+    std::string loginStack = "/etc/pam.d/common-auth"; ///< where pam_keyhold has to be for the PIN to work
     std::vector<std::string> agents = {"/usr/bin/plasmashell"};
     std::vector<std::string> wallets = {"/usr/bin/ksecretd"};
     std::vector<std::string> setups = {"/usr/bin/systemsettings", "/usr/bin/plasma-settings", "/usr/bin/plasmashell",
@@ -24,5 +25,8 @@ struct Config {
     static Config load();
     /// False: there is no such file.
     bool read(const std::string &path);
+    /// Whether the login stack asks keyhold for the PIN. Also true when there is no such file: a system that is laid out
+    /// in another way.
+    bool loginAsks() const;
 };
 }

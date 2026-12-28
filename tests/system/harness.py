@@ -258,7 +258,8 @@ class System:
         subprocess.run(["chpasswd"], input=f"user:{PIN}\nother:2222\n", text=True, check=True)
         with open("/etc/keyhold/keyhold.conf", "w") as file:
             file.write(f"Backend={backend}\nAgents=/usr/bin/testagent\nWallets=/usr/bin/testwallet\n"
-                       "Unlockers=/usr/bin/testgreeter\nSetups=/usr/bin/testsettings\n")
+                       "Unlockers=/usr/bin/testgreeter\nSetups=/usr/bin/testsettings\n"
+                       "LoginStack=/etc/pam.d/login-test\n")
         self.environment = {"PATH": "/usr/bin:/bin", "KEYHOLD_CRASH_FILE": "/run/keyhold/crash-at",
                             # for builds with a sanitizer; leaks cannot be looked for in a process nobody may trace
                             "ASAN_OPTIONS": "detect_leaks=0", **(environment or {})}

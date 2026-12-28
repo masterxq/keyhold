@@ -50,6 +50,8 @@ QString errorName(Result result)
         return ErrorPrefix + u"WrongCode"_s;
     case Result::Denied:
         return ErrorPrefix + u"Denied"_s;
+    case Result::Unsupported:
+        return ErrorPrefix + u"Unsupported"_s;
     }
     return ErrorPrefix + u"Unavailable"_s;
 }
@@ -75,6 +77,9 @@ static QString textOf(Result result)
         return u"Not the recovery code of this store"_s;
     case Result::Denied:
         return u"Not for this program"_s;
+    case Result::Unsupported:
+        return u"Nothing was changed: the login of this system does not ask keyhold, so the PIN would stop working. "
+               "See pam_keyhold.so in /etc/pam.d/common-auth and pam-auth-update --force"_s;
     default:
         return u"Not available right now"_s;
     }

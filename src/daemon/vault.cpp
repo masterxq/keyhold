@@ -647,6 +647,8 @@ Vault::Status Vault::status(uint32_t uid)
 Answer Vault::draftRecovery(uint32_t uid, User &user, const Secret &pin, Secret &shownCode)
 {
     Session::Draft draft;
+    if (!user.setUp() && m_settings.loginAsks && !m_settings.loginAsks())
+        return {Result::Unsupported};
     if (user.setUp()) {
         if (const Answer answer = openWrap(uid, user, pin, draft.wrappingKey); !answer.ok())
             return answer;

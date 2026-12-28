@@ -96,6 +96,9 @@ int main(int argc, char **argv)
     settings.backendSocket = [directory = config.backendDirectory](const std::string &name) {
         return directory + '/' + name + ".sock";
     };
+    settings.loginAsks = [config] {
+        return config.loginAsks();
+    };
     Worker worker(std::move(settings), account);
 
     Fd listener;

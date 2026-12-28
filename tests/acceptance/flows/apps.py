@@ -34,6 +34,6 @@ def short(bench):
     sigmo(bench, 45)
 
 
-@case("F2-sigmo-long", "The same after 130 s; Sigmo itself gives up after 2 minutes until it is changed", needs="sigmo", seconds=200)
+@case("F2-sigmo-long", "The same after 130 s", needs="sigmo", seconds=200)
 def long(bench):
     sigmo(bench, 130)

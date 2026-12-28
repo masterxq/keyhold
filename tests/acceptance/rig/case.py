@@ -38,7 +38,7 @@ class Bench:
         p = phone_class("%s-%s" % (self.name, tag), self.language, self.output)
         p.uid = uid or p.uid
         self.phones.append(p)
-        p.create([*prepare, *(setup.commands(self.mistake) if keyhold else ())])
+        p.create(prepare, setup.commands(self.mistake) if keyhold else (), packages=keyhold)
         if keyhold and set_up:
             p.set_up()
         if session:

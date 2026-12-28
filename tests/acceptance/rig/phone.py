@@ -77,7 +77,8 @@ class Phone:
                         "-e", "LANG=C.UTF-8", "-w", "/home/" + USER]
 
     # ---- life of the phone
-    def create(self, prepare=()):
+    def create(self, prepare=(), install=(), packages=False):
+        """prepare: commands for what is there already when the packages come; install: commands after them."""
         subprocess.run(["docker", "rm", "-f", self.name], capture_output=True)
         command = ["docker", "run", "-d", "--name", self.name, "--hostname", "phone", "--cgroupns=private",
                    "--security-opt", "writable-cgroups=true", "--security-opt", "apparmor=unconfined",
@@ -87,7 +88,7 @@ class Phone:
                    "-v", HERE + ":/acceptance:ro"]
         if os.path.exists("/dev/dri/renderD128"):
             command += ["--device", "/dev/dri/renderD128"]
-        packages = os.environ.get("KEYHOLD_ACCEPTANCE_DEBS")
+        packages = packages and os.environ.get("KEYHOLD_ACCEPTANCE_DEBS")
         if packages:
             command += ["-v", os.path.abspath(packages) + ":/debs:ro"]
         if os.environ.get("KEYHOLD_ACCEPTANCE_SIGMO"):
@@ -98,9 +99,11 @@ class Phone:
         self._system_ready()
         self.root("groupmod -g %d phone && usermod -u %d phone && chown -R phone: /home/phone" % (self.uid, self.uid))
         self.root("printf 'LANG=%s.UTF-8\\n' > /etc/default/locale" % self.language)
+        for command in prepare:
+            self.root(command)
         if packages:
             self.root("DEBIAN_FRONTEND=noninteractive dpkg -i /debs/*.deb && systemctl daemon-reload", timeout=120)
-        for command in prepare:
+        for command in install:
             self.root(command)
         return self
 

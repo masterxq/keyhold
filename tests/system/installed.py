@@ -58,6 +58,16 @@ order = [next(word for word in line if word.startswith("pam_")) + (" prepare" if
 equal(order, ["pam_keyhold.so", "pam_unix.so", "pam_deny.so", "pam_permit.so", "pam_exec.so", "pam_keyhold.so prepare"])
 print("ok     pam-auth-update")
 
+# a kwallet that knows nothing of keyhold would leave the wallet without a password
+with tempfile.TemporaryDirectory() as folder:
+    for version, fits in (("6.32.0-1", False), ("6.32.0-1+pd1", True)):
+        os.makedirs(f"{folder}/{version}/DEBIAN")
+        with open(f"{folder}/{version}/DEBIAN/control", "w") as file:
+            file.write(f"Package: kwallet6\nVersion: {version}\nArchitecture: all\nMaintainer: test\nDescription: test\n")
+        run("dpkg-deb", "--build", f"{folder}/{version}", f"{folder}/{version}.deb")
+        equal(run("dpkg", "-i", "--no-act", f"{folder}/{version}.deb", check=False).returncode == 0, fits, f"kwallet6 {version}")
+print("ok     needs the right kwallet")
+
 # which programs wait: the lists of the package, a device and an administrator
 with tempfile.TemporaryDirectory() as folder:
     def write(path, text=""):
@@ -99,8 +109,31 @@ wallet = Process("/usr/bin/testwallet")
 number = wallet.begin(WALLET, "GetPassword")
 password = wallet.key(number)
 equal((login(PIN), login("9999")), (0, 7))
-run("cp", "-p", "/etc/shadow", "/var/backups/shadow.bak")
+wallet.close()
+
+# removed before the set-up: the wallet has a password that nobody knows
+result = run("apt-get", "remove", "-y", "keyhold")
+said = result.stderr + result.stdout
+check('wallet of the account "user"' in said and "stops working" not in said, said)
+check(os.path.exists("/var/lib/keyhold/1000.json"))
+# and installed on a system whose administrator changed the PAM files
+with open("/etc/pam.d/common-auth") as file:
+    changed = file.read().replace("auth\t", "auth\toptional\tpam_exec.so quiet /bin/true\nauth\t", 1)
+with open("/etc/pam.d/common-auth", "w") as file:
+    file.write(changed)
+result = run("sh", "-c", "dpkg -i /out/keyhold_*.deb")
+check("pam-auth-update --force" in result.stderr + result.stdout, result.stderr)
 old = shadow()
+result = run("keyholdctl", "set-up", input=f"{PIN}\n\n", user=1000, group=1000, extra_groups=[], cwd="/", check=False)
+check(result.returncode != 0 and "Nothing was changed" in result.stderr, result.stderr + result.stdout)
+equal((login(PIN), login("9999"), shadow()), (0, 7, old))
+run("pam-auth-update", "--force", "--package")
+wallet = Process("/usr/bin/testwallet")
+number = wallet.begin(WALLET, "GetPassword")
+equal(wallet.key(number), password)
+print("ok     removed before the set-up, installed with other PAM files")
+
+run("cp", "-p", "/etc/shadow", "/var/backups/shadow.bak")
 output = keyholdctl("set-up", input=f"{PIN}\n\n")
 code = next(line.strip() for line in output.splitlines() if line.startswith("    "))
 check(shadow() != old and shadow().startswith("$y$"))

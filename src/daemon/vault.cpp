@@ -73,6 +73,7 @@ Secret newWalletPassword()
 struct Vault::Session {
     Secret wallet;
     Bytes fingerBlob;
+    bool pinKnown = false; ///< a PIN was accepted since the boot, so the finger list it was sealed for is known
     bool wrapLost = false;
     bool codeNeeded = false;
     bool pinTrouble = false; ///< codeNeeded, though the blob is fine: only another PIN shows whether it is over
@@ -244,6 +245,7 @@ bool Vault::openWallet(uint32_t uid, const User &user, const Secret &wrappingKey
 
 void Vault::sealFinger(uint32_t uid, const User &user, const Secret &wrappingKey)
 {
+    sessionOf(uid).pinKnown = true;
     Client client = this->client(user.wrap->backend);
     backend::Capabilities capabilities;
     Bytes blob;
@@ -446,7 +448,7 @@ Vault::Plan Vault::prepare(uint32_t uid, const KeyRequest &request)
         plan.hint = FingerHint::Sensor;
     if (capabilities.fingerState != FingerState::Ready)
         return plan;
-    if (session.fingerBlob.empty() && session.wallet.empty()) {
+    if (!session.pinKnown) { // after a login with the code as well
         plan.hint = FingerHint::FirstPin;
         return plan;
     }
@@ -910,7 +912,8 @@ Secret Vault::session(uint32_t uid) const
     message.add(wire::Tag::User, uid)
         .add(wire::Tag::BootId, view(bootId()))
         .add(wire::Tag::Payload, it->second->wallet)
-        .add(wire::Tag::FingerBlob, it->second->fingerBlob);
+        .add(wire::Tag::FingerBlob, it->second->fingerBlob)
+        .add(wire::Tag::PinKnown, uint32_t(it->second->pinKnown));
     return message.encode();
 }
 
@@ -923,5 +926,7 @@ void Vault::restoreSession(uint32_t uid, View data)
     Session &session = sessionOf(uid);
     session.wallet = Secret(message->get(wire::Tag::Payload));
     session.fingerBlob = message->bytes(wire::Tag::FingerBlob);
+    // a session of a version without the mark: a finger blob only ever came from a PIN
+    session.pinKnown = message->find(wire::Tag::PinKnown) ? message->number(wire::Tag::PinKnown) == 1 : !session.fingerBlob.empty();
 }
 }

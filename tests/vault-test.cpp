@@ -473,6 +473,71 @@ TEST(finger)
     CHECK(bench.getWithFinger() == key);
 }
 
+// "changed" is only for a finger list that differs from the one the last PIN was for
+TEST(finger_hint_until_the_first_pin)
+{
+    Bench bench;
+    const auto hint = [&] {
+        const auto plan = bench.vault->prepare(Uid, Bench::request(KeyRequest::Get));
+        CHECK(plan.answer.ok() && plan.fingerBlob.empty());
+        return plan.hint;
+    };
+    const auto restartWithSession = [&](bool oldFormat = false) {
+        Secret session = bench.vault->session(Uid);
+        if (oldFormat) {
+            const auto message = wire::Message::parse(session);
+            CHECK(message && message->find(wire::Tag::PinKnown));
+            wire::Message old(wire::Type::Session);
+            for (const auto tag : {wire::Tag::User, wire::Tag::BootId, wire::Tag::Payload, wire::Tag::FingerBlob})
+                old.add(tag, message->get(tag));
+            session = old.encode();
+        }
+        bench.restart();
+        bench.vault->restoreSession(Uid, session);
+        CHECK(bench.vault->unlocked(Uid));
+    };
+    const std::string code = bench.code("1111");
+    const std::string key = bench.create("1111");
+
+    // the first PIN without a finger, then one is added
+    bench.restart();
+    bench.control("reboot");
+    CHECK(bench.unlock("1111") == Result::Ok);
+    CHECK(hint() == FingerHint::NoFinger);
+    bench.control("finger add");
+    CHECK(hint() == FingerHint::Changed);
+    restartWithSession();
+    CHECK(hint() == FingerHint::Changed);
+
+    // a login with the code is not a PIN
+    bench.restart();
+    bench.control("reboot");
+    CHECK(hint() == FingerHint::FirstPin);
+    CHECK(bench.unlock(code) == Result::Ok && bench.vault->unlocked(Uid));
+    CHECK(hint() == FingerHint::FirstPin);
+    CHECK(hint() == FingerHint::FirstPin);
+    restartWithSession();
+    CHECK(hint() == FingerHint::FirstPin);
+    restartWithSession(true);
+    CHECK(hint() == FingerHint::FirstPin);
+    CHECK(bench.get("1111") == key);
+    CHECK(bench.getWithFinger() == key);
+
+    // a prompt that was cancelled does not make it another reason
+    bench.control("finger add");
+    CHECK(hint() == FingerHint::Changed);
+    CHECK(hint() == FingerHint::Changed);
+    restartWithSession();
+    CHECK(hint() == FingerHint::Changed);
+    CHECK(bench.get("1111") == key);
+
+    // a session of a version without the mark goes on
+    restartWithSession(true);
+    CHECK(bench.getWithFinger() == key);
+    bench.control("finger add");
+    CHECK(hint() == FingerHint::Changed);
+}
+
 TEST(session_goes_on_after_a_restart_of_the_service)
 {
     Bench bench;

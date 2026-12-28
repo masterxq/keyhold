@@ -67,6 +67,8 @@ enum class Tag : uint16_t {
     // from keyhold-account
     HasPassword = 48, ///< u32, 0 or 1
     Hash = 49,
+    // in the session keyholdd hands to its next start
+    PinKnown = 56, ///< u32, 0 or 1
 };
 
 enum class Status : uint32_t {

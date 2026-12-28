@@ -155,6 +155,27 @@ def guessing_through_the_settings(system):
     equal([error(reply) for reply in replies], ["WrongPin"] * 4 + ["LockedOut"] * 2)
 
 
+def locked_account(system):
+    """No password that could be typed is something else than no password."""
+    def other(field):
+        subprocess.run(["usermod", "-p", field, "other"], check=True)
+        return system.client("/usr/bin/noentry", 1001)
+    for field in ("!", "!!", "*"):
+        page = other(field)
+        equal(error(page.setting("BeginRecovery", "7777")), "WrongPin", field)
+        equal(shadow("other"), field)
+        check(not page.status()["set-up"], field)
+    page = other("")
+    equal(error(page.setting("BeginRecovery", "7777")), None, "without a password")
+    # locked by the administrator after the set-up, in a way that leaves no hash
+    system.set_up()
+    for field in ("!", "!!", "*"):
+        subprocess.run(["usermod", "-p", field, "user"], check=True)
+        system.restart()
+        wait_for(lambda: len(shadow("user")) > 5)
+        equal(shadow("user")[0], "!", field)
+
+
 def crash_points():
     return subprocess.run([f"{BUILD}/keyholdd", "--crash-points"], capture_output=True, text=True, check=True).stdout.split()
 
@@ -356,5 +377,5 @@ def start_over(system):
     check(any(name.count(".") == 2 and "previous" not in name for name in os.listdir(STATE)), "the store before is kept")
 
 
-main([status, set_up_without_asking_for_the_pin, the_pin_is_nowhere, pin_change, guessing_through_the_settings,
-      crash_while_the_code_is_made, crash_during_a_pin_change, recovery, forgotten_pin, another_backend, offline_tool, command_line, start_over], sys.argv[1:])
+main([status, set_up_without_asking_for_the_pin, the_pin_is_nowhere, pin_change, guessing_through_the_settings, locked_account,
+           crash_while_the_code_is_made, crash_during_a_pin_change, recovery, forgotten_pin, another_backend, offline_tool, command_line, start_over], sys.argv[1:])

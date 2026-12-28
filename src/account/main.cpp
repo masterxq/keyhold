@@ -94,8 +94,8 @@ bool replaceHash(const char *path, const std::string &user, const std::string &h
     const size_t end = text.find_first_of(":\n", begin);
     if (end == std::string::npos || text[end] != ':')
         return false;
-    // an account that was locked with its password behind the "!" stays locked
-    const std::string wanted = text[begin] == '!' && end - begin > 1 && text[begin + 1] != '!' ? '!' + hash : hash;
+    // an account that was locked stays locked
+    const std::string wanted = text[begin] == '!' || text[begin] == '*' ? '!' + hash : hash;
     if (text.compare(begin, end - begin, wanted) == 0)
         return true;
     text.replace(begin, end - begin, wanted);
@@ -155,9 +155,8 @@ Message handle(const Message &request)
         const spwd *shadow = getspnam(user.c_str());
         if (!shadow)
             return fail(Status::Unavailable);
-        // empty: no password; "!" and "*" in front: none that could ever be typed
-        const char *hash = shadow->sp_pwdp;
-        const bool has = hash && *hash && *hash != '!' && *hash != '*';
+        // only an empty field means no password; "!" and "*" are for accounts that nobody may enter with one
+        const bool has = !shadow->sp_pwdp || *shadow->sp_pwdp;
         Message reply = Message::reply(request, Status::Ok);
         reply.add(Tag::HasPassword, has ? 1u : 0u);
         return reply;

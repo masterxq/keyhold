@@ -306,6 +306,8 @@ def app_asks_code(bench):
     p.reboot()
     p.unlock_with_code()
     for _ in range(2):
+        p.call("tap", 200, 400)  # the way to an application; after a key KWin keeps the keyboard away
+        time.sleep(0.3)
         job = p.start(GET)
         p.field(p.words("recovery"), 5)
         if "ui" not in STANDIN:

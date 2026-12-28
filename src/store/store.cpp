@@ -120,6 +120,8 @@ std::optional<Secret> openWallet(const Secret &wrappingKey, const User &user)
 Bytes serialize(const User &user)
 {
     QJsonObject root{{u"format"_s, Format}};
+    if (!user.account.empty())
+        root[u"account"] = QString::fromStdString(user.account);
     QJsonObject wallet;
     if (user.walletPlain) {
         wallet[u"unprotected"] = encode(*user.walletPlain);
@@ -163,6 +165,7 @@ std::optional<User> parse(View data)
     if (root[u"format"].toInt() != Format)
         return {};
     User user;
+    user.account = root[u"account"].toString().toStdString();
     const QJsonObject wallet = root[u"wallet"].toObject();
     if (const Bytes plain = decode(wallet[u"unprotected"]); !plain.empty()) {
         // before the set-up there is nothing else
@@ -224,7 +227,27 @@ std::string Directory::accountFile(uint32_t uid) const
     return m_path + "/accounts/" + std::to_string(uid);
 }
 
-Load Directory::load(uint32_t uid, User &user) const
+Load Directory::load(uint32_t uid, User &user)
+{
+    User found;
+    const Load result = read(uid, found);
+    if (result == Load::Ok && m_belongs && !m_belongs(uid, found)) {
+        qCWarning(lcStore) << "the store of user" << uid << "is of an earlier account; putting it aside";
+        // the store itself last, so that the next look goes on where this one was interrupted
+        if (!archive(uid) || (unlink(accountFile(uid).c_str()) != 0 && errno != ENOENT))
+            return Load::Damaged;
+        syncDirectoryOf(accountFile(uid));
+        unlink(file(uid, ".previous").c_str());
+        unlink(file(uid).c_str());
+        syncDirectoryOf(file(uid));
+        return Load::None;
+    }
+    if (result == Load::Ok)
+        user = std::move(found);
+    return result;
+}
+
+Load Directory::read(uint32_t uid, User &user) const
 {
     bool found = false;
     for (const char *suffix : {"", ".previous"}) {
@@ -272,7 +295,7 @@ bool Directory::save(uint32_t uid, const User &user, Previous previous)
 bool Directory::archive(uint32_t uid)
 {
     User user;
-    const Load found = load(uid, user);
+    const Load found = read(uid, user);
     if (found == Load::None)
         return true;
     Bytes data;

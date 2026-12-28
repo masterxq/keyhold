@@ -3,6 +3,7 @@
 
 #include "crypto.h"
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -40,6 +41,8 @@ struct Recovery {
 };
 
 struct User {
+    /// Whose it is; empty: not known. A user id alone may be given to another account later.
+    std::string account;
     /// Before the set-up the password of the wallet lies here as it is, and nothing below exists.
     std::optional<Secret> walletPlain;
     Bytes wallet; ///< encrypted with the key-encryption key
@@ -74,12 +77,16 @@ enum class Previous {
 class Directory
 {
 public:
-    explicit Directory(std::string path)
+    /// Whether a store is of the account that has the user id now.
+    using Belongs = std::function<bool(uint32_t uid, const User &user)>;
+    explicit Directory(std::string path, Belongs belongs = {})
         : m_path(std::move(path))
+        , m_belongs(std::move(belongs))
     {
     }
-    /// Falls back to the previous version when the current one is damaged.
-    Load load(uint32_t uid, User &user) const;
+    /// Falls back to the previous version when the current one is damaged. The store of another account is put aside:
+    /// None. Damaged if that does not work.
+    Load load(uint32_t uid, User &user);
     bool save(uint32_t uid, const User &user, Previous previous);
     /// Puts a copy aside for good, before something in it is given up. It is for the recovery code only: without the
     /// credentials, by which a PIN could be tried in software.
@@ -92,6 +99,8 @@ public:
 private:
     std::string file(uint32_t uid, const std::string &suffix = {}) const;
     std::string accountFile(uint32_t uid) const;
+    Load read(uint32_t uid, User &user) const;
     std::string m_path;
+    Belongs m_belongs;
 };
 }

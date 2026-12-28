@@ -52,6 +52,8 @@ struct Settings {
     int backendTimeoutMs = 8000;
     /// Called as soon as walletPassword() has an answer, while the operation that opened it may still go on.
     std::function<void(uint32_t uid)> walletOpened;
+    /// What it opened was of an earlier account with this user id.
+    std::function<void(uint32_t uid)> walletClosed;
 };
 
 /// Everything keyhold does with secrets, one user at a time and without a user interface. Calls block (Argon2, the
@@ -106,7 +108,7 @@ public:
     /// Takes back a key that was just made, when nobody is left to receive it.
     void takeBack(uint32_t uid, const KeyRequest &request);
     /// Of several desktop entries for one program the one that already has keys, else the first.
-    std::string chooseApp(uint32_t uid, const std::vector<std::string> &candidates) const;
+    std::string chooseApp(uint32_t uid, const std::vector<std::string> &candidates);
 
     struct Listed {
         const store::Key *key;
@@ -163,6 +165,8 @@ private:
     using User = store::User;
 
     Session &sessionOf(uint32_t uid);
+    /// False: the store is of an account that is gone, and another one got its user id. Forgets what was open of it.
+    bool belongs(uint32_t uid, const User &user);
     backend::Client client(const std::string &backend) const;
     /// The password of an account that is not set up, with waiting times.
     Answer checkAccount(uint32_t uid, const Secret &password);
@@ -196,5 +200,6 @@ private:
     Failures m_failures;
     std::shared_ptr<bool> m_backendHangs = std::make_shared<bool>(false);
     std::map<uint32_t, std::unique_ptr<Session>> m_sessions;
+    std::map<uint32_t, std::string> m_renamed; ///< known to be the same account under this name
 };
 }

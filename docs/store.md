@@ -7,7 +7,7 @@ this page and a common crypto library anyone can write that tool again. Every wr
 |---|---|
 | `<uid>.json` | the present version |
 | `<uid>.previous.json` | the version before, used when the present one is damaged. Missing after a change that had to remove something for good |
-| `<uid>.<seconds>.json` | a copy put aside before something was given up (`Restore`, `StartOver`, replacing a lost key). For the recovery code only: the PIN enrolment is left out |
+| `<uid>.<seconds>.json` | a copy put aside before something was given up (`Restore`, `StartOver`, replacing a lost key), and the store of a deleted account whose user id went to another one. For the recovery code only: the PIN enrolment is left out |
 | `accounts/<uid>` | empty and visible to everyone: the account is set up, `pam_keyhold` asks keyhold for it |
 
 ## Contents
@@ -20,6 +20,7 @@ Afterwards:
 ```
 {
   "format": 1,
+  "account": "user",          name of the account; missing: not known
   "wallet": {
     "box": "…",               password of the wallet, encrypted with the wrapping key
     "recovery": "…"           the same, sealed to the recovery key
@@ -44,6 +45,10 @@ Afterwards:
   }]
 }
 ```
+
+A user id can go to another account later. When the name differs and `/etc/shadow` no longer has `login`, the store is one of
+an earlier account: it is put aside, and the mark in `accounts` goes. An account that only got another name still has the hash
+and keeps its store. A new account with the same name and the same user id is taken for the old one.
 
 ## Cryptography
 

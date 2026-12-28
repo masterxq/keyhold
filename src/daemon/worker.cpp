@@ -9,6 +9,7 @@ namespace keyhold
 {
 Worker::Worker(Settings settings, Account &account, QObject *parent)
     : QObject(parent)
+    , m_account(account)
 {
     settings.walletOpened = [this](uint32_t uid) {
         m_users.insert(uid);
@@ -18,6 +19,10 @@ Worker::Worker(Settings settings, Account &account, QObject *parent)
         QMetaObject::invokeMethod(this, [this, uid] {
             Q_EMIT walletOpened(uid);
         });
+    };
+    settings.walletClosed = [this](uint32_t uid) {
+        const std::lock_guard lock(m_walletLock);
+        m_wallets.erase(uid);
     };
     m_vault = std::make_unique<Vault>(std::move(settings), account);
     m_inside.moveToThread(&m_thread);
@@ -77,16 +82,17 @@ void Worker::copyWallet(uint32_t uid)
     if (!m_vault->unlocked(uid) || !m_vault->walletPassword(uid, password).ok())
         return;
     const std::lock_guard lock(m_walletLock);
-    m_wallets[uid] = std::move(password);
+    m_wallets[uid] = {std::move(password), m_account.name(uid)};
 }
 
 std::optional<Secret> Worker::openWallet(uint32_t uid) const
 {
     const std::lock_guard lock(m_walletLock);
     const auto it = m_wallets.find(uid);
-    if (it == m_wallets.end())
+    // the vault finds out what another name means
+    if (it == m_wallets.end() || it->second.account != m_account.name(uid))
         return {};
-    return it->second.clone();
+    return it->second.password.clone();
 }
 
 void Worker::keepSessions()
@@ -98,6 +104,10 @@ void Worker::keepSessions()
         const Secret session = m_vault->session(uid);
         const Bytes digest = crypto::hash(session, 32);
         Kept &kept = m_kept[uid];
+        if (session.empty() && !kept.name.empty()) {
+            sd_notifyf(0, "FDSTOREREMOVE=1\nFDNAME=%s", kept.name.c_str());
+            kept = {};
+        }
         if (kept.digest == digest || session.empty())
             continue;
         const Fd fd = secretMemfd(session);

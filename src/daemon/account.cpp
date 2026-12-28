@@ -2,6 +2,8 @@
 #include "account.h"
 #include "channel.h"
 
+#include <pwd.h>
+
 namespace keyhold
 {
 using wire::Message;
@@ -47,5 +49,20 @@ Status AccountHelper::setLogin(uint32_t uid, const std::string &hash)
     Message request(Type::AccountLogin);
     request.add(Tag::User, uid).add(Tag::Hash, view(hash));
     return ask(m_path, request);
+}
+
+Status AccountHelper::hasLogin(uint32_t uid, const std::string &hash)
+{
+    Message request(Type::AccountHasLogin);
+    request.add(Tag::User, uid).add(Tag::Hash, view(hash));
+    return ask(m_path, request);
+}
+
+std::string AccountHelper::name(uint32_t uid)
+{
+    char buffer[4096];
+    passwd entry;
+    passwd *found = nullptr;
+    return getpwuid_r(uid, &entry, buffer, sizeof buffer, &found) == 0 && found ? found->pw_name : std::string();
 }
 }

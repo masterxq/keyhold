@@ -165,6 +165,14 @@ Message handle(const Message &request)
         const Secret *password = request.find(Tag::Pin);
         return fail(usable(password) ? check(user.c_str(), *password) : Status::WrongPin);
     }
+    if (request.is(Type::AccountHasLogin)) {
+        const spwd *shadow = getspnam(user.c_str());
+        if (!shadow || !shadow->sp_pwdp)
+            return fail(Status::Unavailable);
+        const View hash = request.get(Tag::Hash);
+        const char *present = shadow->sp_pwdp + (*shadow->sp_pwdp == '!');
+        return fail(std::string(hash.begin(), hash.end()) == present ? Status::Ok : Status::WrongPin);
+    }
     if (request.is(Type::AccountLogin)) {
         const View hash = request.get(Tag::Hash);
         return fail(setLogin(user, std::string(hash.begin(), hash.end())));

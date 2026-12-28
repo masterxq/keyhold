@@ -33,6 +33,7 @@ enum class Type : uint16_t {
     AccountState = 0x200,
     AccountCheck = 0x201,
     AccountLogin = 0x202, ///< User, Hash: what /etc/shadow has to contain
+    AccountHasLogin = 0x203, ///< User, Hash: Ok or WrongPin, whether it does
     // the state keyholdd leaves with systemd for its next start
     Session = 0x300,
     Reply = 0x8000, ///< set in the type of an answer

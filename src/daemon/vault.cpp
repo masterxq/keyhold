@@ -94,7 +94,9 @@ struct Vault::Session {
 Vault::Vault(Settings settings, Account &account)
     : m_settings(std::move(settings))
     , m_account(account)
-    , m_directory(m_settings.stateDirectory)
+    , m_directory(m_settings.stateDirectory, [this](uint32_t uid, const User &user) {
+        return belongs(uid, user);
+    })
 {
 }
 
@@ -110,6 +112,30 @@ Vault::Session &Vault::sessionOf(uint32_t uid)
     if (session->code && session->codeUntil < time(nullptr))
         session->code.reset();
     return *session;
+}
+
+bool Vault::belongs(uint32_t uid, const User &user)
+{
+    if (!user.setUp() || user.account.empty())
+        return true;
+    const std::string name = m_account.name(uid);
+    if (name.empty() || name == user.account || m_renamed[uid] == name)
+        return true;
+    // an account that got another name still has our hash, a new one its own
+    switch (m_account.hasLogin(uid, user.recovery->loginHash)) {
+    case BackendStatus::Ok:
+        m_renamed[uid] = name;
+        return true;
+    case BackendStatus::WrongPin:
+        break;
+    default:
+        return true;
+    }
+    if (const auto it = m_sessions.find(uid); it != m_sessions.end())
+        *it->second = Session{};
+    if (m_settings.walletClosed)
+        m_settings.walletClosed(uid);
+    return false;
 }
 
 Client Vault::client(const std::string &backend) const
@@ -174,8 +200,13 @@ void Vault::start()
 {
     for (const uint32_t uid : m_directory.users()) {
         User user;
-        if (m_directory.load(uid, user) == Load::Ok && user.setUp())
-            settleLogin(uid, user);
+        if (m_directory.load(uid, user) != Load::Ok || !user.setUp())
+            continue;
+        settleLogin(uid, user);
+        if (const std::string name = m_account.name(uid); !name.empty() && name != user.account) {
+            user.account = name;
+            m_directory.save(uid, user, Previous::Keep);
+        }
     }
 }
 
@@ -351,12 +382,14 @@ void Vault::probe(uint32_t uid)
 
 Answer Vault::walletPassword(uint32_t uid, Secret &password)
 {
+    // first, as what is open may be of an account that is gone
+    User user;
+    const Load load = m_directory.load(uid, user);
     if (unlocked(uid)) {
         password = sessionOf(uid).wallet.clone();
         return {};
     }
-    User user;
-    switch (m_directory.load(uid, user)) {
+    switch (load) {
     case Load::Damaged:
         return {Result::Unavailable};
     case Load::None:
@@ -556,7 +589,7 @@ void Vault::takeBack(uint32_t uid, const KeyRequest &request)
     m_directory.save(uid, user, Previous::Drop);
 }
 
-std::string Vault::chooseApp(uint32_t uid, const std::vector<std::string> &candidates) const
+std::string Vault::chooseApp(uint32_t uid, const std::vector<std::string> &candidates)
 {
     User user;
     if (candidates.size() > 1 && m_directory.load(uid, user) == Load::Ok) {
@@ -698,6 +731,7 @@ Answer Vault::confirmRecovery(uint32_t uid)
     }
     if (!wallet)
         return {Result::Unavailable}; // restored meanwhile
+    user.account = m_account.name(uid);
     user.recovery = draft.recovery;
     user.recovery->created = time(nullptr);
     user.wallet = store::boxWallet(draft.wrappingKey, *wallet);
@@ -829,6 +863,7 @@ Answer Vault::restoreIn(const std::string &backend, uint32_t uid, const Secret &
         if (!newWrap(user, stays ? used : backend, pin, wrappingKey).ok())
             return {Result::Unavailable};
     }
+    user.account = m_account.name(uid);
     user.wallet = store::boxWallet(wrappingKey, *wallet);
     for (store::Key &key : user.keys) {
         if (key.wrapId == user.wrap->id)

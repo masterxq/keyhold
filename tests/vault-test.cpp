@@ -57,6 +57,12 @@ struct FakeAccount : Account {
         CRASH_POINT("login-changed");
         return wire::Status::Ok;
     }
+    wire::Status hasLogin(uint32_t, const std::string &hash) override
+    {
+        return !answers ? wire::Status::Unavailable : login == hash ? wire::Status::Ok : wire::Status::WrongPin;
+    }
+    std::string user = "user";
+    std::string name(uint32_t) override { return user; }
 };
 
 struct Crash {
@@ -980,6 +986,50 @@ TEST(store_is_gone)
     Vault::Restored restored;
     CHECK(bench.vault->restore(Uid, pin(code), pin("2222"), restored).ok() && !restored.wallet);
     CHECK(bench.letsIn("2222") && bench.letsIn(code) && !bench.wallet().empty());
+}
+
+TEST(another_account_with_the_same_number)
+{
+    Bench bench;
+    const std::string code = bench.code("1111");
+    const std::string key = bench.create("1111");
+    const std::string wallet = bench.wallet();
+    // only another name, whether keyhold runs meanwhile or not
+    bench.account.user = "renamed";
+    CHECK(bench.unlock("1111") == Result::Ok && bench.wallet() == wallet);
+    bench.restart();
+    CHECK(bench.unlock("1111") == Result::Ok && bench.get("1111") == key);
+    // while nobody can tell nothing is given up
+    bench.account.user = "third";
+    bench.account.answers = false;
+    CHECK(bench.unlock("1111") == Result::Ok);
+    bench.account.answers = true;
+    // another one
+    const fs::path state = bench.work / "state";
+    const fs::path copy = bench.work / "copy";
+    fs::copy(state, copy, fs::copy_options::recursive);
+    const auto another = [](Bench &bench) {
+        bench.account.user = "fresh";
+        bench.account.login.clear();
+        bench.account.password = "5555";
+    };
+    another(bench);
+    CHECK(bench.unlock("1111") == Result::NotSetUp && !bench.vault->unlocked(Uid));
+    CHECK(!fs::exists(state / "accounts/1000") && !fs::exists(state / "1000.json"));
+    CHECK(bench.letsIn("5555") && !bench.letsIn(code));
+    const std::string fresh = bench.wallet();
+    CHECK(!fresh.empty() && fresh != wallet && !bench.vault->status(Uid).setUp);
+    bench.code("5555");
+    CHECK(bench.letsIn("5555") && bench.wallet() == fresh);
+    CHECK(bench.withPin(Bench::request(KeyRequest::Get), "5555") == Result::NotFound);
+
+    // while keyhold was away, and with a place that nothing can be put aside in
+    Bench second;
+    fs::remove_all(second.work / "state");
+    fs::copy(copy, second.work / "state", fs::copy_options::recursive);
+    another(second);
+    second.restart();
+    CHECK(second.letsIn("5555") && second.account.login.empty());
 }
 
 TEST(the_default_backend_changes)

@@ -176,6 +176,53 @@ def locked_account(system):
         equal(shadow("user")[0], "!", field)
 
 
+def number_of_a_deleted_user(system):
+    """A new account gets the user id of one that was set up."""
+    system.set_up("2222", 1001)
+    client = system.wallet(1001)
+    before = client.key(client.begin(WALLET, "GetPassword"))
+    old_code, old_shadow = system.code, shadow("other")
+    client.close()
+    # another name alone is still the same account
+    subprocess.run(["usermod", "-l", "renamed", "other"], check=True)
+    subprocess.run(["groupmod", "-n", "renamed", "other"], check=True)
+    system.restart()
+    equal(system.login("2222", 1001, user="renamed")[0], 0, "after a new name")
+    equal(shadow("renamed"), old_shadow)
+    client = system.wallet(1001)
+    equal(client.key(client.begin(WALLET, "GetPassword")), before)
+    client.close()
+    for client in system.clients:
+        client.close()
+    subprocess.run(["userdel", "-r", "renamed"], check=False, capture_output=True)
+    subprocess.run(["useradd", "-m", "-u", "1001", "fresh"], check=True)
+    try:
+        subprocess.run(["chpasswd"], input="fresh:5555\n", text=True, check=True)
+        own = shadow("fresh")
+        result = system.pam("5555", uid=1001, user="fresh")
+        equal((result["result"], result["texts"]), (0, []), "its own password")
+        equal([system.login(text, 1001, user="fresh")[0] for text in ("2222", old_code)], [7, 7], "PIN and code of the deleted one")
+        client = system.wallet(1001)
+        check(client.key(client.begin(WALLET, "GetPassword")) != before, "the wallet password of the deleted one")
+        client.close()
+        system.restart()
+        time.sleep(0.5)
+        equal(shadow("fresh"), own)
+        # what the deleted one had is still there, for his code
+        kept = [name for name in os.listdir(STATE) if name.startswith("1001.") and name.count(".") == 2 and "previous" not in name]
+        equal(len(kept), 1, kept)
+        with open(f"{STATE}/{kept[0]}") as file:
+            check('"credential": ""' in file.read(), "a PIN could be tried on it")
+        page = system.client("/usr/bin/noentry", 1001)
+        equal(error(page.setting("BeginRecovery", "5555")), None)
+        page.close()
+    finally:
+        for client in system.clients:
+            client.close()
+        subprocess.run(["userdel", "-r", "fresh"], check=False, capture_output=True)
+        subprocess.run(["useradd", "-m", "-u", "1001", "other"], check=True)
+
+
 def crash_points():
     return subprocess.run([f"{BUILD}/keyholdd", "--crash-points"], capture_output=True, text=True, check=True).stdout.split()
 
@@ -378,4 +425,5 @@ def start_over(system):
 
 
 main([status, set_up_without_asking_for_the_pin, the_pin_is_nowhere, pin_change, guessing_through_the_settings, locked_account,
-           crash_while_the_code_is_made, crash_during_a_pin_change, recovery, forgotten_pin, another_backend, offline_tool, command_line, start_over], sys.argv[1:])
+      number_of_a_deleted_user,
+      crash_while_the_code_is_made, crash_during_a_pin_change, recovery, forgotten_pin, another_backend, offline_tool, command_line, start_over], sys.argv[1:])

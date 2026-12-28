@@ -43,7 +43,7 @@
 enum { HEADER = 12, FIELD = 8 };
 enum { TYPE_LOGIN = 0x100, TYPE_CHANGE = 0x101, TYPE_PREPARE = 0x102, TYPE_WORKING = 0x110, TYPE_REPLY = 0x8000 };
 enum { TAG_STATUS = 1, TAG_SECONDS = 2, TAG_USER = 8, TAG_PIN = 16, TAG_OLD_PIN = 17 };
-enum { STATUS_OK = 0, STATUS_WRONG = 1, STATUS_LOCKED_OUT = 2, STATUS_UNAVAILABLE = 5 };
+enum { STATUS_OK = 0, STATUS_WRONG = 1, STATUS_LOCKED_OUT = 2, STATUS_UNAVAILABLE = 5, STATUS_INVALID = 7 };
 enum { MAX_REQUEST = HEADER + FIELD + 4 + 2 * (FIELD + MAX_PIN) };
 
 struct options {
@@ -314,6 +314,8 @@ int pam_sm_authenticate(pam_handle_t *pam, int flags, int argc, const char **arg
 		return wrong(pam);
 	case STATUS_LOCKED_OUT:
 		return locked_out(pam, answer.seconds);
+	case STATUS_INVALID: // not set up after all: the mark was one of an earlier account with this user id
+		return PAM_IGNORE;
 	default:
 		if (!leave_code(pam, text))
 			pam_error(pam, "%s", _("The PIN cannot be checked right now. Enter the recovery code."));

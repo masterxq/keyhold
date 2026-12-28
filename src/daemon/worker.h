@@ -81,6 +81,7 @@ private:
         return result;
     }
 
+    Account &m_account;
     std::unique_ptr<Vault> m_vault;
     QThread m_thread;
     QObject m_inside; ///< lives in the thread
@@ -93,7 +94,11 @@ private:
     unsigned m_serial = 0;
     quint64 m_logins = 0;
     mutable std::mutex m_walletLock;
-    std::map<uint32_t, Secret> m_wallets;
+    struct Wallet {
+        Secret password;
+        std::string account;
+    };
+    std::map<uint32_t, Wallet> m_wallets;
     void copyWallet(uint32_t uid);
 };
 }

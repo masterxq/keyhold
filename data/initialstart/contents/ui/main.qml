@@ -101,11 +101,12 @@ InitialStartModule {
 
     readonly property Keyhold.Settings settings: Keyhold.Settings {
         onStatusChanged: {
-            if (!ready || status["set-up"] || root.available) {
+            if (!ready || status["set-up"]) {
                 return;
             }
             root.available = true;
-            if (status["prepared"]) {
+            // the wizard may be there before the first unlock, which is where keyhold sees the PIN
+            if (status["prepared"] && root.stage === "pin" && !busy) {
                 beginPreparedSetup(result => root.shown(result));
             }
         }

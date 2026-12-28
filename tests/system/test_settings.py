@@ -408,10 +408,10 @@ def offline_tool(system):
     system.stop_daemon()
 
     def tool(*arguments, typed=code):
-        result = subprocess.run([f"{BUILD}/keyholdctl", "recover", copy, *arguments], input=typed + "\n", text=True,
-                                capture_output=True, user=1001, group=1001, extra_groups=[], cwd="/", env={}, check=False,
-                                encoding="latin-1")
-        return result.returncode, result.stdout, result.stderr
+        # as bytes: reading it as text would change a \r in a key
+        result = subprocess.run([f"{BUILD}/keyholdctl", "recover", copy, *arguments], input=typed.encode() + b"\n",
+                                capture_output=True, user=1001, group=1001, extra_groups=[], cwd="/", env={}, check=False)
+        return result.returncode, result.stdout.decode("latin-1"), result.stderr.decode("latin-1")
     equal(tool()[0], 0)
     check("org.test.app" in tool()[1] and "vault" in tool()[1] and password not in tool()[1])
     equal(tool("--wallet")[:2], (0, password + "\n"))

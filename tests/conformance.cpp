@@ -18,6 +18,9 @@ using namespace keyhold::backend;
 static std::string socketPath;
 static std::string controlPath;
 
+/// Of nobody: on a real device an enrolment for an account in use would end the one it has.
+constexpr uint32_t Account = 0x02000000;
+
 static std::string control(const std::string &line)
 {
     sockaddr_un to{};
@@ -45,7 +48,7 @@ struct Sealed {
     Bytes blob;
     uint32_t operation = 0;
 
-    explicit Sealed(Method method = Method::Pin, uint32_t account = 1000)
+    explicit Sealed(Method method = Method::Pin, uint32_t account = Account)
         : account(account)
     {
         REQUIRE(client.enrollPin(account, pin("1234"), {}, credential).status == Status::Ok);
@@ -213,7 +216,7 @@ TEST(new_identity_does_not_open_old_blobs)
 {
     Sealed sealed;
     Bytes stranger;
-    REQUIRE(sealed.client.enrollPin(1001, pin("1234"), {}, stranger).status == Status::Ok);
+    REQUIRE(sealed.client.enrollPin(Account + 1, pin("1234"), {}, stranger).status == Status::Ok);
     CHECK(sealed.openWith(stranger, "1234") != Status::Ok);
 }
 
@@ -242,7 +245,7 @@ TEST(wrong_pins_lock_out)
     // the right PIN has to wait as well
     CHECK(sealed.client.authorizePin(sealed.operation, sealed.credential, pin("1234")).status == Status::LockedOut);
     // someone else is not affected
-    Sealed other(Method::Pin, 1001);
+    Sealed other(Method::Pin, Account + 1);
     CHECK(other.openWith(other.credential, "1234") == Status::Ok);
     if (!controlPath.empty()) {
         control("clock 31");
@@ -385,9 +388,9 @@ TEST(a_hang_ends_with_the_time_limit)
     Client client(socketPath, 300);
     Bytes credential;
     control("hang enroll");
-    CHECK(client.enrollPin(1000, pin("1234"), {}, credential).status == Status::Unavailable);
+    CHECK(client.enrollPin(Account, pin("1234"), {}, credential).status == Status::Unavailable);
     control("ok");
-    CHECK(client.enrollPin(1000, pin("1234"), {}, credential).status == Status::Ok);
+    CHECK(client.enrollPin(Account, pin("1234"), {}, credential).status == Status::Ok);
 }
 
 int main(int argc, char **argv)

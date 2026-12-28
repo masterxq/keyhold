@@ -26,6 +26,8 @@ InitialStartModule {
     available: false
     nextEnabled: !settings.busy && (stage === "pin" || stage === "repeat" ? field.text.length >= 4 : true)
 
+    onEntered: if (field.visible) keyboard.openFor(field)
+
     function next(): bool {
         error = "";
         switch (stage) {
@@ -78,6 +80,7 @@ InitialStartModule {
             if (result.error === "WrongPin") {
                 existing = true;
                 stage = "pin";
+                field.forceActiveFocus();
                 error = i18nd("keyhold", "This phone has a PIN already. Enter that one.");
             } else {
                 shown(result);
@@ -114,6 +117,10 @@ InitialStartModule {
         contentHeight: column.implicitHeight + Kirigami.Units.gridUnit * 2
         clip: true
         interactive: contentHeight > height
+
+        Keyhold.KeyboardOpener {
+            id: keyboard
+        }
 
         ColumnLayout {
             id: column

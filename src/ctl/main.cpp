@@ -10,9 +10,11 @@
 #include <QDBusUnixFileDescriptor>
 #include <QFile>
 
+#include <pwd.h>
 #include <termios.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -27,12 +29,17 @@ constexpr char Usage[] = R"(usage: keyholdctl COMMAND
 
 with the service, for the user who calls:
   status                       what is set up, what is open, what is lost
-  change-pin                   PIN of the account, the wallet and the keys together
-  new-code                     make a recovery code; ends the one before
-  restore                      bring back what was lost, with the recovery code
-  start-over                   give up what is lost
+  set-up                       protect the wallet and the keys with the PIN, and get a recovery code
+  new-code                     make another recovery code; ends the one before
+  change-pin
+  restore                      set a new PIN and bring back what was lost, with the recovery code
+  start-over                   give up the keys that are lost
+
+with the service, for root:
+  switch-backend USER          move everything to the backend this device has for new set-ups
 
 without the service, on any computer, with a copy of a store (/var/lib/keyhold/<uid>.json):
+  benchmark                    time what a login has to compute
   recover FILE                 list what the recovery code opens
   recover FILE --wallet        print the password of the wallet
   recover FILE --key APP NAME [--raw]
@@ -114,10 +121,13 @@ int status()
     const auto yes = [&](const QString &name) {
         return status.value(name).toBool();
     };
-    printf("PIN:            %s\n", yes(u"pin-set"_s) ? "set" : "none, nothing is protected");
+    printf("set up:         %s\n", yes(u"set-up"_s) ? "yes" : "no, nothing is protected; see set-up");
     printf("wallet:         %s\n", yes(u"unlocked"_s) ? "unlocked" : "waits for the first PIN");
-    printf("backend:        %s\n", qPrintable(status.value(u"backend"_s).toString()));
-    if (yes(u"recovery-set"_s)) {
+    const QString used = status.value(u"backend"_s).toString();
+    const QString usual = status.value(u"default-backend"_s).toString();
+    printf("backend:        %s%s\n", qPrintable(used),
+           used == usual ? "" : qPrintable(u"; new set-ups use %1, root can move this one with switch-backend"_s.arg(usual)));
+    if (yes(u"set-up"_s)) {
         const time_t created = status.value(u"recovery-created"_s).toLongLong();
         char text[32];
         strftime(text, sizeof text, "%F %R", localtime(&created));
@@ -126,8 +136,12 @@ int status()
         puts("recovery code:  none");
     }
     const auto lost = status.value(u"lost-keys"_s).value<QDBusArgument>();
-    if (!status.value(u"problem"_s).toString().isEmpty())
+    const QString problem = status.value(u"problem"_s).toString();
+    if (problem == u"lost")
         puts("problem:        something is lost; see restore and start-over");
+    else if (problem == u"hardware")
+        printf("problem:        the PIN cannot be checked; the recovery code opens everything until it can be%s\n",
+               yes(u"new-pin"_s) ? ",\n                or set a new PIN with restore" : "");
     if (lost.currentType() == QDBusArgument::ArrayType) {
         lost.beginArray();
         while (!lost.atEnd()) {
@@ -152,9 +166,9 @@ int changePin()
     return good(call(u"ChangePin"_s, {pass(old), pass(pin)})) ? 0 : 1;
 }
 
-int newCode()
+int newCode(const char *question)
 {
-    const QDBusMessage reply = call(u"BeginRecovery"_s, {pass(ask("PIN"))});
+    const QDBusMessage reply = call(u"BeginRecovery"_s, {pass(ask(question))});
     if (!good(reply))
         return 1;
     const auto fd = reply.arguments().value(0).value<QDBusUnixFileDescriptor>();
@@ -162,13 +176,13 @@ int newCode()
     const ssize_t size = read(fd.fileDescriptor(), shown.data(), shown.size());
     if (size <= 0)
         return fail(u"No answer"_s);
-    printf("\n    %.*s\n\nWrite it down and keep it apart from this device. Whoever has both needs no PIN.\n", int(size),
+    printf("\n    %.*s\n\nWrite it down and keep it apart from this device. Whoever has both needs no PIN.\n"
+           "It opens the account as well, whenever the PIN cannot be checked. It is shown only now.\n", int(size),
            reinterpret_cast<const char *>(shown.data()));
     fflush(stdout);
-    if (!good(call(u"ConfirmRecovery"_s, {2u, pass(ask("Third group, as a check"))}))) {
-        call(u"CancelRecovery"_s);
+    ask("Press Enter when it is written down");
+    if (!good(call(u"ConfirmRecovery"_s)))
         return 1;
-    }
     puts("This code is valid from now on.");
     return 0;
 }
@@ -178,12 +192,61 @@ int restore()
     const Secret typed = ask("Recovery code");
     if (!code::parse(typed))
         return fail(u"Not a recovery code; look for a typing error"_s);
-    const QDBusMessage reply = call(u"Restore"_s, {pass(typed), pass(ask("Current PIN"))});
+    const QDBusMessage reply = call(u"Restore"_s, {pass(typed), pass(ask("New PIN"))});
     if (!good(reply))
         return 1;
     const QVariantMap restored = qdbus_cast<QVariantMap>(reply.arguments().value(0));
     printf("wallet: %s, keys restored: %u, not restored: %u\n", restored.value(u"wallet"_s).toBool() ? "open" : "lost",
            restored.value(u"restored"_s).toUInt(), restored.value(u"not-restored"_s).toUInt());
+    return 0;
+}
+
+int switchBackend(const QString &name)
+{
+    const passwd *user = getpwnam(qPrintable(name));
+    if (!user)
+        return fail(u"There is no user %1"_s.arg(name));
+    const Secret text = ask("PIN or recovery code");
+    const Secret pin = code::parse(text) ? ask("New PIN") : text.clone();
+    const QDBusMessage reply = call(u"SwitchBackend"_s, {uint(user->pw_uid), pass(text), pass(pin)});
+    if (!good(reply))
+        return 1;
+    const QVariantMap moved = qdbus_cast<QVariantMap>(reply.arguments().value(0));
+    printf("keys moved: %u, lost: %u\n", moved.value(u"restored"_s).toUInt(), moved.value(u"not-restored"_s).toUInt());
+    return 0;
+}
+
+int benchmark()
+{
+    const auto time = [](const char *what, const auto &work) {
+        long long best = 0;
+        for (int i = 0; i < 3; ++i) {
+            timespec begin{};
+            timespec end{};
+            clock_gettime(CLOCK_MONOTONIC, &begin);
+            try {
+                work();
+            } catch (const std::bad_alloc &) {
+                printf("%-54s not enough memory\n", what);
+                return;
+            }
+            clock_gettime(CLOCK_MONOTONIC, &end);
+            const long long ms = (end.tv_sec - begin.tv_sec) * 1000LL + (end.tv_nsec - begin.tv_nsec) / 1000000;
+            best = i == 0 ? ms : std::min(best, ms);
+        }
+        printf("%-54s %5lld ms\n", what, best);
+    };
+    const Secret code = code::generate();
+    const Bytes salt = crypto::randomBytes(crypto::SaltSize);
+    time("PIN, software backend only (32 MiB)", [&] {
+        crypto::derive(code, salt, crypto::pinCost());
+    });
+    time("recovery code opens the wallet (64 MiB)", [&] {
+        code::keyPair(code, salt, crypto::codeCost());
+    });
+    time("recovery code at pam_unix, without keyhold (64 MiB)", [&] {
+        code::loginHash(code);
+    });
     return 0;
 }
 
@@ -261,13 +324,19 @@ int main(int argc, char **argv)
     const QString command = arguments.value(0);
     if (command == u"recover" && arguments.size() > 1)
         return recover(arguments.mid(1));
+    if (command == u"switch-backend" && arguments.size() == 2)
+        return switchBackend(arguments[1]);
     if (arguments.size() == 1) {
         if (command == u"status")
             return status();
         if (command == u"change-pin")
             return changePin();
+        if (command == u"set-up")
+            return newCode("Password of the account");
         if (command == u"new-code")
-            return newCode();
+            return newCode("PIN");
+        if (command == u"benchmark")
+            return benchmark();
         if (command == u"restore")
             return restore();
         if (command == u"start-over")

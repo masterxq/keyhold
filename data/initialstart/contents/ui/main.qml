@@ -143,13 +143,13 @@ InitialStartModule {
             FormCard.FormCard {
                 Layout.fillWidth: true
                 maximumWidth: content.width - Kirigami.Units.gridUnit * 2
-                visible: field.visible
+                // not field.visible, which stays false as soon as the card is hidden
+                visible: root.stage === "pin" || root.stage === "repeat"
 
                 Keyhold.PinField {
                     id: field
                     onLettersToggled: letters = !letters
                     Layout.margins: Kirigami.Units.gridUnit
-                    visible: root.stage === "pin" || root.stage === "repeat"
                     placeholderText: i18nd("keyhold", "PIN")
                     onAccepted: if (root.nextEnabled) root.next()
                 }

@@ -176,11 +176,14 @@ def first_pin(bench):
     for x in (p, plain):
         x.lock()
         time.sleep(1)
-        x.enter_pin("9999")
-        begin = time.monotonic()
-        expect(x.lock_screen_says(re.compile("wrong pin|falsche pin", re.I), 8), "a wrong PIN is told")
-        told.append(time.monotonic() - begin)
-        time.sleep(4)
+        times = []
+        for _ in range(3):  # looking at the screen takes up to a second now and then, so the middle one counts
+            x.enter_pin("9999")
+            begin = time.monotonic()
+            expect(x.lock_screen_says(re.compile("wrong pin|falsche pin", re.I), 8), "a wrong PIN is told")
+            times.append(time.monotonic() - begin)
+            time.sleep(4)
+        told.append(sorted(times)[1])
     bench.note("wrong PIN told after %.1f s, without keyhold %.1f s" % tuple(told))
     expect(told[0] < told[1] + 0.5, "a wrong PIN is told as fast as today", told)
     with_keyhold, without = p.unlock(), plain.unlock()

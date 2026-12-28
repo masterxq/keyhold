@@ -26,6 +26,7 @@ Multi-Arch: same
 Depends: ${shlibs:Depends}, ${misc:Depends}, keyhold (= ${binary:Version}), qml6-module-org-kde-kirigami,
  qml6-module-org-kde-kirigamiaddons-formcard, qml6-module-org-kde-layershell,
  qml6-module-org-kde-notifications, qml6-module-org-kde-taskmanager, qml6-module-qtquick-controls, qml6-module-qtquick-layouts
+Recommends: kde-config-keyhold
 Description: wallet password and application keys released by the PIN - user interface
  What the Plasma shells, the lock screen and the settings show of keyhold: the
  prompt for the key of an application, the page with the recovery code, a new

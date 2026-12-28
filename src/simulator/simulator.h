@@ -35,6 +35,7 @@ public:
     tee::GkAnswer verify(uint64_t challenge, View handle, View password, Bytes &authToken) override;
     uint64_t secureUserId(View handle) override;
 
+    bool present() override;
     uint64_t authenticatorId() override;
     Bytes fingerList() override;
     bool start(uint64_t challenge) override;

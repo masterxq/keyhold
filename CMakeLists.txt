@@ -15,11 +15,17 @@ pkg_check_modules(SYSTEMD REQUIRED IMPORTED_TARGET libsystemd)
 find_library(PAM_LIBRARY pam REQUIRED)
 
 add_compile_options(-Wall -Wextra)
+add_compile_definitions(QT_NO_CAST_FROM_ASCII QT_NO_KEYWORDS)
 add_compile_definitions(KEYHOLD_VERSION="${PROJECT_VERSION}")
+
+option(TEST_POINTS "Points where a test can kill a process; never in a build that is shipped" OFF)
+if(TEST_POINTS)
+    add_compile_definitions(KEYHOLD_TEST_POINTS)
+endif()
 
 # secrets, crypto and messages, shared by all processes
 add_library(keyholdcommon STATIC src/common/secret.cpp src/common/crypto.cpp src/common/code.cpp src/common/wire.cpp
-            src/common/channel.cpp)
+            src/common/channel.cpp src/common/files.cpp src/common/crashpoint.cpp)
 target_include_directories(keyholdcommon PUBLIC src/common)
 target_link_libraries(keyholdcommon PUBLIC PkgConfig::SODIUM PkgConfig::SYSTEMD)
 
@@ -36,6 +42,19 @@ add_executable(keyhold-software src/backend/software-main.cpp src/backend/softwa
 target_link_libraries(keyhold-software PRIVATE keyholdbackend)
 install(TARGETS keyhold-software DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/keyhold)
 
+add_executable(keyhold-account src/account/main.cpp)
+target_link_libraries(keyhold-account PRIVATE keyholdcommon ${PAM_LIBRARY})
+install(TARGETS keyhold-account DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/keyhold)
+
+# the file format, also for the recovery tool
+add_library(keyholdstore STATIC src/store/store.cpp)
+target_include_directories(keyholdstore PUBLIC src/store)
+target_link_libraries(keyholdstore PUBLIC keyholdcommon Qt6::Core)
+
+add_library(keyholdvault STATIC src/daemon/vault.cpp src/daemon/account.cpp)
+target_include_directories(keyholdvault PUBLIC src/daemon)
+target_link_libraries(keyholdvault PUBLIC keyholdstore keyholdclient keyholdbackend)
+
 # the Android logic over exchangeable devices
 add_library(keyholdtee STATIC src/tee/teebackend.cpp)
 target_include_directories(keyholdtee PUBLIC src/tee)
@@ -51,6 +70,13 @@ if(BUILD_TESTING)
     add_executable(common-test tests/common-test.cpp)
     target_link_libraries(common-test PRIVATE keyholdbackend)
     add_test(NAME common COMMAND common-test)
+
+    if(TEST_POINTS)
+        add_executable(vault-test tests/vault-test.cpp)
+        target_link_libraries(vault-test PRIVATE keyholdvault)
+        target_compile_definitions(vault-test PRIVATE BIN_DIR="${CMAKE_BINARY_DIR}")
+        add_test(NAME vault COMMAND vault-test)
+    endif()
 
     add_executable(conformance tests/conformance.cpp)
     target_link_libraries(conformance PRIVATE keyholdclient)

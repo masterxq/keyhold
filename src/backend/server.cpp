@@ -113,6 +113,7 @@ private:
             const Capabilities capabilities = m_backend.capabilities();
             Message reply = Message::reply(request, Status::Ok);
             reply.add(Tag::PinLevel, uint32_t(capabilities.pin)).add(Tag::FingerLevel, uint32_t(capabilities.finger));
+            reply.add(Tag::FingerState, uint32_t(capabilities.fingerState));
             return reply;
         }
         case Type::EnrollPin: {

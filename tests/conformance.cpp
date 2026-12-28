@@ -255,7 +255,7 @@ TEST(finger_round_trip)
     Client client(socketPath);
     Capabilities capabilities;
     CHECK(client.capabilities(capabilities) == Status::Ok);
-    CHECK(capabilities.finger != Level::None);
+    CHECK(capabilities.finger != Level::None && capabilities.fingerState == FingerState::Ready);
     Sealed sealed(Method::Finger);
     REQUIRE(sealed.client.begin(sealed.blob, sealed.operation) == Status::Ok);
     REQUIRE(sealed.client.awaitFinger(sealed.operation) == Status::Ok);
@@ -307,7 +307,7 @@ TEST(finger_blob_ends_with_the_finger_list)
     Client client(socketPath);
     Capabilities capabilities;
     client.capabilities(capabilities);
-    CHECK(capabilities.finger == Level::None);
+    CHECK(capabilities.fingerState == FingerState::NoFinger);
 }
 
 TEST(sensor_goes_away)
@@ -321,6 +321,8 @@ TEST(sensor_goes_away)
     control("sensor off");
     CHECK(sealed.event() == FingerEvent::Unavailable);
     CHECK(sealed.client.begin(sealed.blob, sealed.operation) == Status::Unavailable);
+    Capabilities capabilities;
+    CHECK(sealed.client.capabilities(capabilities) == Status::Ok && capabilities.fingerState == FingerState::NoSensor);
     Sealed withPin;
     CHECK(withPin.openWith(withPin.credential, "1234") == Status::Ok);
 }

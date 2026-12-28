@@ -14,6 +14,12 @@ using wire::Status;
 
 enum class Level : uint32_t { None = 0, Software = 1, Hardware = 2 };
 enum class Method : uint32_t { Pin = 1, Finger = 2 };
+enum class FingerState : uint32_t {
+    None = 0, ///< this backend knows no fingers
+    Ready = 1,
+    NoFinger = 2, ///< there is a sensor, but no finger is registered
+    NoSensor = 3, ///< the sensor does not answer
+};
 enum class FingerEvent : uint32_t {
     None = 0, ///< nothing to report
     Touched = 1,
@@ -24,7 +30,8 @@ enum class FingerEvent : uint32_t {
 
 struct Capabilities {
     Level pin = Level::None;
-    Level finger = Level::None; ///< None as well when no finger is registered
+    Level finger = Level::None; ///< protection of the finger, whatever its state
+    FingerState fingerState = FingerState::None;
 };
 
 struct Outcome {

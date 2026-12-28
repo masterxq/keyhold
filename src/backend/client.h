@@ -14,6 +14,9 @@ class Client
 {
 public:
     explicit Client(std::string socketPath, int timeoutMs = 10000);
+    /// Shared by the clients of one backend: after one of them waited in vain, the others wait a second at most, until
+    /// there is an answer again. So a dead backend holds up nothing for long.
+    void setPatience(std::shared_ptr<bool> hangs) { m_hangs = std::move(hangs); }
 
     Status capabilities(Capabilities &capabilities);
     Outcome enrollPin(const Secret &pin, View oldCredential, const Secret *oldPin, Bytes &credential);
@@ -36,6 +39,7 @@ private:
 
     std::string m_path;
     int m_timeoutMs;
+    std::shared_ptr<bool> m_hangs;
     Channel m_channel;
     std::deque<FingerEvent> m_events;
     uint32_t m_lastId = 0;

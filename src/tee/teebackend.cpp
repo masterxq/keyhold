@@ -155,7 +155,11 @@ TeeBackend::TeeBackend(Keymaster &keymaster, Gatekeeper &gatekeeper, FingerSenso
 backend::Capabilities TeeBackend::capabilities()
 {
     const Level level = m_keymaster.hardware() ? Level::Hardware : Level::None;
-    return {level, m_finger.authenticatorId() != 0 ? level : Level::None};
+    using backend::FingerState;
+    const FingerState state = !m_finger.present() ? FingerState::NoSensor
+        : m_finger.authenticatorId() == 0         ? FingerState::NoFinger
+                                                  : FingerState::Ready;
+    return {level, level, state};
 }
 
 Outcome TeeBackend::enrollPin(const Secret &pin, View oldCredential, const Secret *oldPin, Bytes &credential)

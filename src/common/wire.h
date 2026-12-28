@@ -44,7 +44,7 @@ enum class Tag : uint16_t {
     Operation = 6, ///< u32
     Event = 7, ///< u32
     User = 8, ///< u32, uid
-    Name = 9,
+    FingerState = 9, ///< u32
     Pin = 16,
     OldPin = 17,
     Credential = 18,
@@ -61,6 +61,8 @@ enum class Tag : uint16_t {
     BootId = 38,
     FingerList = 39,
     Handle = 40,
+    // from keyhold-account
+    HasPassword = 48, ///< u32, 0 or 1
 };
 
 enum class Status : uint32_t {

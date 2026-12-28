@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "files.h"
 #include "secret.h"
 
 #include <map>
@@ -41,8 +42,4 @@ private:
     int64_t m_offset = 0;
 };
 
-/// The boot id of the kernel.
-std::string bootId();
-/// Writes a whole file so that after a crash there is the old or the new one.
-bool replaceFile(const std::string &path, View content);
 }

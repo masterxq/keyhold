@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "config.h"
+
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+
+namespace keyhold
+{
+Config Config::load()
+{
+    Config config;
+    config.read("/usr/lib/keyhold/keyhold.conf");
+    config.read("/etc/keyhold/keyhold.conf");
+    return config;
+}
+
+bool Config::read(const std::string &path)
+{
+    std::ifstream in(path);
+    if (!in)
+        return false;
+    const auto list = [](const std::string &value) {
+        std::istringstream words(value);
+        std::vector<std::string> result;
+        for (std::string word; words >> word;)
+            result.push_back(word);
+        return result;
+    };
+    std::string line;
+    while (std::getline(in, line)) {
+        const size_t begin = line.find_first_not_of(" \t");
+        const size_t equals = line.find('=');
+        if (begin == std::string::npos || line[begin] == '#')
+            continue;
+        const std::string key = line.substr(begin, equals == std::string::npos ? equals : equals - begin);
+        std::string value = equals == std::string::npos ? std::string() : line.substr(equals + 1);
+        value.erase(value.find_last_not_of(" \t\r") + 1);
+        if (key == "Backend" && value.find('/') == std::string::npos)
+            backend = value;
+        else if (key == "BackendDirectory")
+            backendDirectory = value;
+        else if (key == "StateDirectory")
+            stateDirectory = value;
+        else if (key == "UnlockSocket")
+            unlockSocket = value;
+        else if (key == "AccountSocket")
+            accountSocket = value;
+        else if (key == "Agents")
+            agents = list(value);
+        else if (key == "Wallets")
+            wallets = list(value);
+        else if (key == "Unlockers")
+            unlockers = list(value);
+        else
+            fprintf(stderr, "%s: %s is not understood\n", path.c_str(), key.c_str());
+    }
+    return true;
+}
+}

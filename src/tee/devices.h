@@ -70,6 +70,8 @@ public:
     enum class Event { None, Touched, NotRecognised, Matched, Gone };
 
     virtual ~FingerSensor() = default;
+    /// The sensor answers.
+    virtual bool present() = 0;
     /// getAuthenticatorId: changes when a finger is added. 0: no finger, or no sensor.
     virtual uint64_t authenticatorId() = 0;
     /// The ids of the registered fingers in a stable order; the authenticator id alone does not notice a removal.

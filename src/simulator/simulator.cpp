@@ -313,6 +313,12 @@ GkAnswer Simulator::verify(uint64_t challenge, View handle, View password, Bytes
 
 // ---- finger sensor
 
+bool Simulator::present()
+{
+    const Lock lock(m_mutex);
+    return m_sensor && m_tee;
+}
+
 uint64_t Simulator::authenticatorId()
 {
     const Lock lock(m_mutex);

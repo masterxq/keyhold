@@ -4,6 +4,8 @@
 #include <poll.h>
 #include <sys/eventfd.h>
 
+#include <algorithm>
+
 namespace keyhold::backend
 {
 using wire::Message;
@@ -33,7 +35,9 @@ std::optional<Message> Client::call(Message &request)
         return {};
     }
     for (;;) {
-        auto reply = m_channel.receive(m_timeoutMs);
+        auto reply = m_channel.receive(m_hangs && *m_hangs ? std::min(m_timeoutMs, 1000) : m_timeoutMs);
+        if (m_hangs)
+            *m_hangs = !reply;
         if (!reply)
             return {};
         if (reply->is(Type::FingerEvent)) {
@@ -56,6 +60,7 @@ Status Client::capabilities(Capabilities &capabilities)
         return Status::Unavailable;
     capabilities.pin = Level(reply->number(Tag::PinLevel).value_or(0));
     capabilities.finger = Level(reply->number(Tag::FingerLevel).value_or(0));
+    capabilities.fingerState = FingerState(reply->number(Tag::FingerState).value_or(0));
     return reply->status();
 }
 

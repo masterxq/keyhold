@@ -1,5 +1,5 @@
 etc
-usr/bin
+usr/bin/keyholdctl
 usr/lib/*/security
 usr/lib/keyhold
 usr/lib/systemd
@@ -8,3 +8,4 @@ usr/libexec
 usr/share/dbus-1
 usr/share/locale
 usr/share/pam-configs
+usr/share/man

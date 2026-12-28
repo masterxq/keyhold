@@ -3,7 +3,8 @@ Section: utils
 Priority: optional
 Maintainer: masterxq <masterxq@users.noreply.github.com>
 Build-Depends: debhelper-compat (= 13), cmake, pkgconf, qt6-base-dev, libsodium-dev (>= 1.0.18), libpam0g-dev,
- libsystemd-dev, libcrypt-dev, gettext, qt6-declarative-dev
+ libsystemd-dev, libcrypt-dev, gettext, qt6-declarative-dev,
+ libkf6i18n-dev
 Standards-Version: 4.7.0
 Rules-Requires-Root: no
 
@@ -30,3 +31,11 @@ Description: wallet password and application keys released by the PIN - user int
  prompt for the key of an application, the page with the recovery code, a new
  PIN, and a step in the initial setup of Plasma Mobile. They load it when it is
  there and work without it.
+
+Package: keyhold-demo
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, keyhold, qml6-module-org-kde-kirigami, qml6-module-qtquick-controls,
+ qml6-module-qtquick-layouts
+Description: wallet password and application keys released by the PIN - example
+ A note that is encrypted with a key of keyhold: an example for the authors of
+ applications, and a way to try the prompt.

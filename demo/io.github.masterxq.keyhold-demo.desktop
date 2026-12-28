@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Keyhold Demo
+Comment=A note encrypted with a key of keyhold
+Comment[de]=Eine Notiz, verschlüsselt mit einem Schlüssel von keyhold
+Exec=/usr/bin/keyhold-demo
+Icon=object-locked
+Categories=Utility;Development;

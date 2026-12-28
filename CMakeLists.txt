@@ -137,6 +137,22 @@ if(QML_MODULE)
             ${CMAKE_INSTALL_DATADIR}/plasma/mobileinitialstart/io.github.masterxq.keyhold.initialstart)
 endif()
 
+option(DEMO "keyhold-demo, an application with a key of its own" ON)
+if(DEMO)
+    find_package(Qt6 6.8 REQUIRED COMPONENTS Quick)
+    find_package(KF6I18n REQUIRED)
+    qt_policy(SET QTP0001 NEW)
+    set_source_files_properties(demo/Main.qml PROPERTIES QT_RESOURCE_ALIAS Main.qml)
+    add_executable(keyhold-demo demo/main.cpp demo/vault.cpp demo/vault.h)
+    set_target_properties(keyhold-demo PROPERTIES AUTOMOC ON)
+    qt_add_qml_module(keyhold-demo URI KeyholdDemo VERSION 1.0 QML_FILES demo/Main.qml)
+    target_link_libraries(keyhold-demo PRIVATE Qt6::Quick Qt6::DBus KF6::I18n KF6::I18nQml PkgConfig::SODIUM)
+    install(TARGETS keyhold-demo DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(FILES demo/io.github.masterxq.keyhold-demo.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+endif()
+
+install(FILES docs/keyholdctl.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
+
 find_program(MSGFMT msgfmt REQUIRED)
 foreach(language de)
     add_custom_command(OUTPUT ${language}.mo DEPENDS po/${language}.po

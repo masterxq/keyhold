@@ -1,0 +1,108 @@
+.\" SPDX-License-Identifier: GPL-3.0-or-later
+.TH KEYHOLDCTL 1 2026-12-28 keyhold "User Commands"
+.SH NAME
+keyholdctl \- PIN, recovery code and keys of keyhold on the command line
+.SH SYNOPSIS
+.B keyholdctl
+.IR COMMAND " [" ARGUMENTS ]
+.SH DESCRIPTION
+keyhold protects the password of the wallet and the keys of applications with the PIN of the account.
+.B keyholdctl
+does what the settings do, moves an account to other hardware, and brings back everything recoverable from a copy of the
+data, also on a computer without keyhold and without the phone.
+.PP
+PINs and codes are never arguments. They are read from the terminal without showing them, or one per line from standard input.
+.SH COMMANDS FOR THE OWN ACCOUNT
+.TP
+.B status
+What is set up, what is open, which backend protects it, and which keys are lost.
+.TP
+.B set\-up
+Protect the wallet and the keys with the password of the account, which becomes the PIN, and get a recovery code. An account
+without a password gets the one typed here.
+.TP
+.B new\-code
+Make another recovery code. Asks for the PIN. The code before is no longer valid as soon as the new one was confirmed.
+.TP
+.B change\-pin
+Asks for the present PIN and twice for the new one. Does not work while the hardware that checks the PIN does not answer.
+.TP
+.B restore
+Set a new PIN with the recovery code and bring back what was lost: after a forgotten PIN, a repair, a reset, or with the data
+of another phone. Keys that were made without recovery stay lost.
+.TP
+.B start\-over
+Give up the keys that are lost, so that their applications can make new ones. What the old keys protected cannot be read any more.
+Asks for the PIN.
+.SH COMMANDS FOR ROOT
+.TP
+.BI switch\-backend " USER"
+Move an account to the backend that this device has for new set-ups (see
+.BR FILES ),
+in one step. Asks for the PIN, which stays the same, or for the recovery code and a new PIN. No account ever moves by itself.
+.SH COMMANDS WITHOUT THE SERVICE
+These work on any computer. Their
+.I FILE
+is a copy of
+.IR /var/lib/keyhold/<uid>.json .
+.TP
+.BI recover " FILE"
+List what the recovery code opens.
+.TP
+.BI recover " FILE " \-\-wallet
+Print the password of the wallet. It opens a copy of the wallet, for example in
+.BR kwalletmanager5 (1).
+.TP
+.BI recover " FILE " \-\-key " APPLICATION NAME " \fR[ \-\-raw \fR]
+Print a key of an application, in hexadecimal or, with
+.BR \-\-raw ,
+as the 32 bytes it is. The application or its export tool decrypts the data with it.
+.TP
+.B benchmark
+Measure what a login has to compute on this device.
+.SH OPTIONS
+.TP
+.BR \-h ", " \-\-help
+.TP
+.B \-\-version
+.SH EXIT STATUS
+0 if it worked, 1 if not (the reason is on standard error), 2 for a wrong call.
+.SH FILES
+.TP
+.I /var/lib/keyhold/<uid>.json
+The keys of an account, encrypted. Keep a copy with the backup of the home directory, and the recovery code apart from both:
+whoever has code and copy needs no PIN.
+.TP
+.I /usr/lib/keyhold/keyhold.conf
+The defaults.
+.IR /usr/lib/keyhold/conf.d/*.conf ,
+which the package of a device brings along,
+.I /etc/keyhold/conf.d/*.conf
+and
+.I /etc/keyhold/keyhold.conf
+take precedence, in this order.
+.SH EXAMPLES
+The wallet password of a phone that does not start any more, from a backup:
+.PP
+.nf
+.RS
+keyholdctl recover backup/var/lib/keyhold/1000.json \-\-wallet
+.RE
+.fi
+.PP
+The key of an application, for its export tool:
+.PP
+.nf
+.RS
+keyholdctl recover 1000.json \-\-key org.example.bank vault \-\-raw > key
+.RE
+.fi
+.SH NOTES
+An unlock with the recovery code always works, also when neither keyhold nor the hardware answers: its hash is the password
+of the account in
+.IR /etc/shadow .
+.SH SEE ALSO
+.BR passwd (1),
+.BR pam (7)
+.PP
+https://github.com/masterxq/keyhold

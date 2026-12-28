@@ -16,7 +16,8 @@ struct Config {
     std::string accountSocket = "/run/keyhold/account.sock";
     std::vector<std::string> agents = {"/usr/bin/plasmashell"};
     std::vector<std::string> wallets = {"/usr/bin/ksecretd"};
-    std::vector<std::string> setups = {"/usr/bin/systemsettings", "/usr/bin/plasmashell"};
+    std::vector<std::string> setups = {"/usr/bin/systemsettings", "/usr/bin/plasma-settings", "/usr/bin/plasmashell",
+                                       "/usr/bin/plasma-mobile-initial-start"};
     std::vector<std::string> unlockers = {"/usr/lib/*/libexec/kscreenlocker_greet", "/usr/libexec/kscreenlocker_greet"};
 
     /// The file of the package, the snippets of the device (conf.d), then the file of the administrator.

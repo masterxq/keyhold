@@ -159,6 +159,7 @@ InitialStartModule {
                 Layout.fillWidth: true
                 visible: root.stage === "code"
                 code: root.code
+                introduction: "" // the title says it
             }
 
             Kirigami.InlineMessage {

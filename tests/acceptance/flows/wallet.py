@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """F1 to F6, F14: the wallet of all programs."""
 import json
+import re
 import time
 
 from case import case, error, expect, ok, wait_until
@@ -161,7 +162,7 @@ def first_pin(bench):
         time.sleep(1)
         x.enter_pin("9999")
         begin = time.monotonic()
-        expect(x.lock_screen_says(p.words("wrong"), 8), "a wrong PIN is told")
+        expect(x.lock_screen_says(re.compile("wrong pin|falsche pin", re.I), 8), "a wrong PIN is told")
         told.append(time.monotonic() - begin)
         time.sleep(4)
     bench.note("wrong PIN told after %.1f s, without keyhold %.1f s" % tuple(told))
@@ -294,7 +295,7 @@ def only_the_code(bench, p):
     begin = time.monotonic()
     expect(p.lock_screen_says(p.words("cannot-check"), 10), "the lock screen says that the PIN cannot be checked and asks for the code")
     bench.note("said after %.1f s" % (time.monotonic() - begin))
-    p.screenshot("code")
+    p.screenshot("LOCK-5")
     expect(p.unlock_with_code() < 12, "the code unlocks soon")
 
 

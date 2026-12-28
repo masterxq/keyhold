@@ -10,7 +10,7 @@ import os
 import re
 import time
 
-from phone import PIN, HEIGHT, USER, WIDTH, Failure, Phone, wait_until
+from phone import HEIGHT, PIN, USER, WIDTH, Failure, Phone, wait_until
 
 DEBS = os.environ.get("KEYHOLD_ACCEPTANCE_DEBS", "")
 STANDIN = os.environ.get("KEYHOLD_ACCEPTANCE_STANDIN", "" if DEBS else "service wallet ui").split()
@@ -39,18 +39,18 @@ WORDS = {
     "en": {"cancel": r"^cancel$", "wrong": r"(wrong|incorrect) pin", "not-recognised": r"not recogni[sz]ed",
            "seconds": r"\b\d+\s*(s|sec|seconds?)\b", "finger-or-pin": r"finger", "changed": r"fingerprints?.*(changed|added|removed)",
            "first-pin": r"pin.*(start|boot|restart)|(start|boot|restart).*pin", "sensor": r"(sensor|fingerprint).*not available|unavailable",
-           "old-code": r"(present|old|previous|existing|current).*(stop|no longer|invalid)", "write-down": r"write.*down", "only-this": r"(earlier|previous|old).*code", "cannot-check": r"(cannot|can't|can not) be checked.*code",
+           "old-code": r"(present|old|previous|existing|current).*(stop|no longer|invalid)", "use-pin": r"use pin", "write-down": r"write.*down", "only-this": r"(earlier|previous|old).*code", "cannot-check": r"(cannot|can't|can not) be checked", "forgotten": r"forgot.*pin", "no-change-now": r"(cannot|can't) be changed",
            "typing": r"typ(o|ing)|not (valid|a valid)|mistake",
-           "recovery": r"recovery code", "later": r"later|not now|skip", "old-pin": r"current pin|old pin", "new-pin": r"^new pin",
+           "recovery": r"recovery code", "later": r"later|not now|skip|keep", "old-pin": r"current pin|old pin", "new-pin": r"^new pin",
            "again": r"(repeat|confirm).*pin", "wrong-code": r"not the right|wrong (recovery )?(key|code)|does not (match|fit)",
            "next": r"next|continue|confirm|done", "do-change": r"change( pin)?$|save|apply|ok$|set pin", "do-create": r"create|show|next|continue",
            "do-restore": r"^restore", "unlock-once": r"(unlock|pin)"},
     "de": {"cancel": r"^abbrechen$", "wrong": r"falsche pin|pin (ist )?falsch", "not-recognised": r"nicht erkannt",
            "seconds": r"\b\d+\s*(s|sek|sekunden?)\b", "finger-or-pin": r"finger", "changed": r"finger.*(geändert|hinzugefügt|gelöscht)",
            "first-pin": r"(start|neustart|einschalten).*pin|pin.*(start|neustart|einschalten)", "sensor": r"(sensor|finger).*nicht verfügbar",
-           "old-code": r"(bisherig|alt|vorhanden).*(ungültig|nicht mehr)", "write-down": r"schreib.*auf|notier", "only-this": r"(früher|vorherig|alt).*code", "cannot-check": r"nicht geprüft.*code",
+           "old-code": r"(bisherig|alt|vorhanden).*(ungültig|nicht mehr)", "use-pin": r"pin verwenden", "write-down": r"schreib.*auf|notier", "only-this": r"(früher|vorherig|alt).*code", "cannot-check": r"nicht geprüft", "forgotten": r"pin vergessen", "no-change-now": r"nicht geändert|nicht ändern",
            "typing": r"tippfehler|vertippt",
-           "recovery": r"wiederherstellungscode", "later": r"später|überspringen", "old-pin": r"(aktuelle|bisherige) pin",
+           "recovery": r"wiederherstellungscode", "later": r"später|überspringen|behalten", "old-pin": r"(aktuelle|bisherige) pin",
            "new-pin": r"^neue pin$", "again": r"wiederholen|bestätigen", "wrong-code": r"nicht der richtige|falscher|passt nicht",
            "next": r"weiter|fertig|bestätigen", "do-change": r"ändern|speichern|anwenden|ok$|festlegen", "do-create": r"erstellen|anzeigen|weiter",
            "do-restore": r"^wiederherstellen", "unlock-once": r"(entsperr|pin)"},
@@ -88,17 +88,17 @@ class KeyholdPhone(Phone):
     def status(self):
         return self.settings("GetStatus")["value"]
 
-    def unlock_with_code(self, code=None):
+    def unlock_with_code(self, code=None, seconds=15):
         """The way of a user: the PIN, if the lock screen does not ask for the code yet; then the code, without a pause."""
         self.open_keypad(letters=True)
         if not self.letters():
             self.enter_pin(PIN)
         wait_until(self.letters, 10, 0.1, "the lock screen switches to letters by itself")
-        self.pause(0.3)
+        self.pause(1)
         self.call("text", code or self.code)
         begin = time.monotonic()
         self.call("key", "Return")
-        wait_until(lambda: not self.locked(), 15, 0.05, "the recovery code unlocks the phone")
+        wait_until(lambda: not self.locked(), seconds, 0.05, "the recovery code unlocks the phone")
         return time.monotonic() - begin
 
     def expect_fits(self, app=None):
@@ -111,13 +111,17 @@ class KeyholdPhone(Phone):
                     raise Failure("%s does not fit on the screen: %s" % (n["name"] or n["text"], n["rect"]))
 
     def letters(self):
-        """The keypad is open and shows no digits, so the keyboard with letters is there."""
+        """The code is asked for (LOCK-4, LOCK-5), and the keyboard with letters is there."""
         nodes = self.screen("kscreenlocker_greet")
         names = [n["name"] for n in nodes]
         for n in nodes:
             if self.words("cannot-check").search(n["name"]) and n["rect"] and (n["rect"][0] < 0 or n["rect"][0] + n["rect"][2] > WIDTH):
                 raise Failure("the message on the lock screen does not fit on the screen: %s" % n["rect"])
-        return any(self.words("cannot-check").search(n) for n in names) and not {"1", "5", "9"} <= set(names)
+        return any(self.words("recovery").search(n) for n in names) and self.keyboard_shown()
+
+    def keyboard_shown(self):
+        return self.call("dbus", "session", "org.kde.KWin", "/VirtualKeyboard", "org.freedesktop.DBus.Properties", "Get", "(ss)",
+                         ["org.kde.kwin.VirtualKeyboard", "visible"])[0]
 
     def words(self, name):
         return re.compile(WORDS[self.language[:2]][name], re.I)
@@ -144,10 +148,12 @@ class KeyholdPhone(Phone):
 
     # ---- the prompt
     def prompt(self):
-        """The texts of the prompt, or None. Found by what it must show: a keypad outside of the lock screen."""
+        """The texts of the prompt (ASK-1 to ASK-6), or None: names an application and can be cancelled."""
         for frame in self.frames():
-            names = [n["name"] or n["text"] for n in frame]
-            if frame[0]["app"] not in KEYBOARDS and all(str(d) in names for d in range(10)):
+            if frame[0]["app"] in KEYBOARDS or frame[0]["app"].startswith("acceptance"):
+                continue
+            if any(n["name"].startswith("Acceptance ") for n in frame) \
+                    and any("button" in n["role"] and self.words("cancel").search(n["name"]) for n in frame):
                 return frame
         return None
 
@@ -180,8 +186,13 @@ class KeyholdPhone(Phone):
             raise Failure("a prompt appears that nobody expects")
 
     def prompt_pin(self, pin):
-        frame = self.wait_prompt()
-        keys = {n["name"] or n["text"]: n["rect"] for n in frame if (n["name"] or n["text"]).isdigit() and n["rect"]}
+        """Types on the keypad of the prompt, after the button for it where the finger comes first (ASK-1)."""
+        def keypad():
+            return {n["name"] or n["text"]: n["rect"] for n in self.prompt() or () if (n["name"] or n["text"]).isdigit() and n["rect"]}
+        self.wait_prompt()
+        if len(keypad()) < 10:
+            self.tap_button(self.words("use-pin"), self.prompt())
+        keys = wait_until(lambda: len(keypad()) == 10 and keypad(), 3, 0.1, "the keypad of the prompt")
         for digit in pin:
             self.tap_on(keys[digit])
         nine, zero = keys["9"], keys["0"]
@@ -202,7 +213,7 @@ class KeyholdPhone(Phone):
     def field(self, pattern, seconds=3):
         def find():
             for n in self.screen():
-                if n["role"] in ("password text", "text", "entry") and n["rect"] and pattern.search(n["name"] + " " + n["description"]):
+                if n["role"] in ("password text", "text", "entry") and n["rect"] and (pattern.search(n["name"]) or pattern.search(n["description"])):
                     return n
             return None
         return wait_until(find, seconds, 0.05, "a field for /%s/" % pattern.pattern)

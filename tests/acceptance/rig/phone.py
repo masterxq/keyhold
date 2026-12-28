@@ -217,8 +217,16 @@ class Phone:
     def enter_pin(self, pin):
         """Types on the keypad of the lock screen with a finger."""
         self.open_keypad()
+
+        def places():
+            return {n["name"]: n["rect"] for n in self.screen("kscreenlocker_greet") if n["role"] == "label" and n["name"].isdigit()}
         time.sleep(0.4)
-        keys = {n["name"]: n["rect"] for n in self.screen("kscreenlocker_greet") if n["role"] == "label"}
+        keys = places()
+        for _ in range(20):  # until it has slid to its place
+            time.sleep(0.1)
+            before, keys = keys, places()
+            if keys == before:
+                break
         for digit in pin:
             x, y, w, h = keys[digit]
             self.call("tap", x + w / 2, y + h / 2)

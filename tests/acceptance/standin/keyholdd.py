@@ -138,6 +138,8 @@ def new_code():
 
 def clean(code):
     """The code as it is printed, or None."""
+    if MISTAKE == "code-in-capitals-only" and code != code.upper():
+        return None
     code = re.sub(r"[\s-]", "", code.upper()).replace("I", "1").replace("L", "1").replace("O", "0")
     if len(code) != 12 or any(c not in ALPHABET for c in code) or check_character(code[:11]) != code[11]:
         return None
@@ -207,6 +209,8 @@ class Hardware:
             self.sensor = words[1] == "on"
         elif words[0] == "tee":
             self.alive = words[1] == "on"
+            if self.alive and MISTAKE == "old-pin-forgotten":
+                self.pins = {k: "gone" for k in self.pins}
         elif words[0] == "delay" and words[1] == "verify":
             self.hangs = float(words[2]) / 1000
         elif words[0] == "clock":
@@ -281,7 +285,7 @@ class Daemon(dbus.service.Object):
     def record(self, uid, data=None):
         data = load() if data is None else data
         return data, data.setdefault(str(uid), {"wallet": secrets.token_urlsafe(32), "keys": {}, "set-up": False,
-                                                "codes": [], "created": 0, "crypt": "", "software": None, "lost": False})
+                                                "codes": [], "created": 0, "crypt": "", "lost": False})
 
     def identify(self, pid):
         path = os.readlink("/proc/%d/exe" % pid)
@@ -327,7 +331,7 @@ class Daemon(dbus.service.Object):
 
     def pin_silent(self, uid):
         record = self.record(uid)[1]
-        return record["set-up"] and record["software"] is None and (not self.hardware.alive or str(uid) not in self.hardware.pins)
+        return record["set-up"] and (not self.hardware.alive or str(uid) not in self.hardware.pins)
 
     def check(self, uid, text, code=True):
         """ok, code, wrong, silent or the seconds to wait."""
@@ -339,13 +343,8 @@ class Daemon(dbus.service.Object):
             return "code"
         if self.pin_silent(uid):
             return "wrong" if MISTAKE == "silent-looks-wrong" else "silent"
-        right = record["software"] if record["software"] is not None else self.hardware.pins.get(str(uid))
+        right = self.hardware.pins.get(str(uid))
         answer = self.hardware.pin(text == right or MISTAKE == "any-pin")
-        if answer == "ok" and record["software"] is not None and self.hardware.alive:
-            self.hardware.pins[str(uid)] = text  # back into the hardware, without a word
-            self.hardware.keep()
-            record["software"] = None
-            save(data)
         self.StateChanged()
         return answer
 
@@ -384,11 +383,8 @@ class Daemon(dbus.service.Object):
         if MISTAKE == "pin-change-forgets-wallet":
             record["wallet"] = secrets.token_urlsafe(32)
         die_at("change-pin-before")
-        if self.hardware.alive:
-            self.hardware.pins[str(uid)], record["software"] = pin, None
-            self.hardware.keep()
-        else:
-            record["software"] = pin
+        self.hardware.pins[str(uid)] = pin
+        self.hardware.keep()
         save(data)
         die_at("change-pin-after")
         self.user(uid).pin = pin
@@ -473,8 +469,8 @@ class Daemon(dbus.service.Object):
                 raise Error("NotFound")
             if action == "get" and key and key.get("lost"):
                 raise Error("NotFound" if MISTAKE == "lost-looks-missing" else "KeyLost")
-            if MISTAKE == "outage-is-loss" and not self.hardware.alive or \
-                    not self.hardware.alive and self.record(uid)[1]["software"] and key and not key["recoverable"]:
+            if not self.hardware.alive and (MISTAKE == "outage-is-loss" or action == "create" and MISTAKE != "creates-while-silent"
+                                            or key and not key["recoverable"]):
                 raise Error("KeyLost" if MISTAKE == "outage-is-loss" else "Unavailable")
             if self.prompt and MISTAKE != "two-prompts":
                 raise Error("Busy")
@@ -587,7 +583,7 @@ class Daemon(dbus.service.Object):
     @dbus.service.method(APPS, out_signature="a{sv}", sender_keyword="sender")
     def GetCapabilities(self, sender=None):
         uid, _ = self.caller(sender)
-        return dbus.Dictionary({"pin": "software" if self.record(uid)[1]["software"] else "hardware", "finger": "software" if self.hardware.sensor else "none",
+        return dbus.Dictionary({"pin": "hardware", "finger": "software" if self.hardware.sensor else "none",
                                 "pin-set": self.is_set_up(uid), "recovery-set": self.is_set_up(uid),
                                 "version": dbus.UInt32(1)}, signature="sv")
 
@@ -727,6 +723,8 @@ class Daemon(dbus.service.Object):
                 raise Error("BadCode")
             if MISTAKE != "any-code" and digest(code) not in record["codes"]:
                 raise Error("WrongCode")
+        if not self.hardware.alive:
+            raise Error("Unavailable")
         restored = missed = 0
         for key in [k for keys in record["keys"].values() for k in keys.values() if k["lost"]]:
             if key["recoverable"] or MISTAKE == "restores-everything":
@@ -737,6 +735,8 @@ class Daemon(dbus.service.Object):
         record["lost"] = False
         save(data)
         self.set_pin(uid, pin)
+        if MISTAKE != "lockout-stays":
+            self.hardware.wrong, self.hardware.locked_until = 0, 0.0
         user = self.user(uid)
         user.open, user.by_code, user.finger_ready = True, False, self.hardware.generation if self.hardware.alive else 0
         self.StatusChanged()

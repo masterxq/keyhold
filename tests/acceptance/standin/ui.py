@@ -63,7 +63,7 @@ class View(QObject):
     def words(self):
         return {"cancel": say("Cancel", "Abbrechen"), "old": say("Current PIN", "Aktuelle PIN"),
                 "new": say("New PIN", "Neue PIN"), "again": say("Repeat new PIN", "Neue PIN wiederholen"),
-                "change": say("Change PIN", "PIN ändern"), "next": say("Next", "Weiter"), "later": say("Later", "Später"),
+                "change": say("Change PIN", "PIN ändern"), "next": say("Next", "Weiter"), "later": say("Keep old PIN", "Alte PIN behalten"),
                 "code": say("Recovery code", "Wiederherstellungscode"), "set": say("Set PIN", "PIN festlegen"),
                 "restore": say("Restore", "Wiederherstellen"), "create": say("Show new code", "Neuen Code anzeigen"),
                 "write": "" if MISTAKE == "no-write-it-down" else say("Write this code down and keep it away from the phone. It helps when the PIN does not. An earlier code does not count.",
@@ -97,6 +97,9 @@ class View(QObject):
     def error(self, e):
         name = e.get_dbus_name().rsplit(".", 1)[-1]
         return {"WrongPin": say("Wrong PIN", "Falsche PIN"),
+                "Unavailable": say("The PIN cannot be changed right now, the security chip does not answer",
+                                   "Die PIN kann gerade nicht geändert werden, der Sicherheitschip antwortet nicht")
+                if MISTAKE != "technical-error" else name,
                 "LockedOut": say("Too many attempts. Try again in %s seconds.", "Zu viele Versuche. In %s Sekunden erneut versuchen.")
                 % e.get_dbus_message(),
                 "BadCode": say("Typing error in the recovery code", "Tippfehler im Wiederherstellungscode"),
@@ -196,11 +199,11 @@ class Agent(dbus.service.Object):
         page = ""
         if not status["set-up"] and status["prepared"] and MISTAKE != "code-never-shown":
             page = "setup"
-        elif status["code-known"] and status["problem"] and MISTAKE != "no-new-pin-page":
+        elif status["code-known"] and (status["problem"] != "hardware" or MISTAKE == "page-while-silent") and MISTAKE != "no-new-pin-page":
             page = "restore" if MISTAKE == "code-twice" else "new-pin"
         if page and page != self.opened:
             subprocess.Popen([sys.executable, os.path.abspath(__file__), page])
-        self.opened = page or self.opened
+        self.opened = page
 
     def service_changed(self, owner):
         if self.first or not owner:

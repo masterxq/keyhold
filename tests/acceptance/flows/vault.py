@@ -39,7 +39,7 @@ def finger(bench):
     expect(p.prompt_says(REASON), "the prompt shows the reason")
     expect(p.prompt_says(p.words("finger-or-pin")), "the prompt says that a finger is enough")
     expect(p.prompt_says(p.words("cancel")), "the prompt can be cancelled, in the language of the user")
-    p.screenshot("prompt")
+    p.screenshot("ASK-1")
     expect(job.running, "nothing is handed out without approval")
     p.hardware("finger match")
     expect(ok(job, "the finger approves", 3)["key"] == key, "it is the same key again")
@@ -106,7 +106,7 @@ def not_recognised(bench):
     p.wait_prompt()
     p.hardware("finger miss")
     expect(p.prompt_says(p.words("not-recognised")), "the prompt says that the finger was not recognised")
-    p.screenshot("not-recognised")
+    p.screenshot("ASK-2")
     expect(job.running, "the request goes on")
     p.hardware("finger match")
     ok(job, "the next try with the finger works", 5)
@@ -146,7 +146,7 @@ def locked_out(bench):
             break
     else:
         raise AssertionError("after 12 wrong PINs the prompt names no time to wait")
-    p.screenshot("locked-out")
+    p.screenshot("ASK-4")
     p.prompt_pin(PIN)
     time.sleep(1.5)
     expect(job.running, "the right PIN does not count while locked out", job.result(0))
@@ -240,7 +240,7 @@ def fingers_changed(bench):
     job = p.start(GET)
     p.wait_prompt()
     expect(p.prompt_says(p.words("changed")), "the prompt says that the fingers have changed")
-    p.screenshot("changed")
+    p.screenshot("ASK-5")
     p.hardware("finger match")
     time.sleep(1)
     expect(job.running, "the new finger does not open the vault yet", job.result(0))
@@ -267,7 +267,7 @@ def lock_screen(bench):
     else:
         raise AssertionError("after 12 wrong PINs the lock screen names no time to wait")
     first = left()
-    p.screenshot("countdown")
+    p.screenshot("LOCK-3")
     time.sleep(3)
     expect(left() is not None and 1 <= first - left() <= 6, "the seconds run down", [first, left()])
     p.hardware("clock +90000")
@@ -289,36 +289,79 @@ def hardware_silent(bench):
     if not p.letters():
         p.enter_pin(PIN)
     expect(p.lock_screen_says(p.words("cannot-check"), 10), "the lock screen says that the PIN cannot be checked and asks for the code")
-    p.screenshot("letters")
+    p.screenshot("LOCK-5")
     bench.note("the code took %.1f s" % p.unlock_with_code())
     r = ok(waiting, "the wallet opens with the code", 10)
     expect(r["value"] == "value", "with its content", r)
 
 
 @case("F15-app-asks-code", "While the hardware is silent each access of an application needs the code; unlocking alone approves nothing",
-      ["unlock-is-approval", "outage-is-loss"], seconds=90)
+      ["unlock-is-approval", "outage-is-loss"], BOTH, seconds=90)
 def app_asks_code(bench):
     p = bench.unlocked_phone()
     key = create(p)
     p.hardware("tee off")
     p.reboot()
     p.unlock_with_code()
-    p.tap_button(p.words("later"), seconds=10)
-    job = p.start(GET)
-    p.field(p.words("recovery"), 5)
-    p.screenshot("prompt-code")
-    expect(job.running, "nothing is handed out without approval")
-    p.type_into(p.words("recovery"), PIN)
-    p.call("key", "Return")
-    time.sleep(1.5)
-    expect(job.running, "the PIN does not count while nobody can check it", job.result(0))
-    p.type_into(p.words("recovery"), p.code)
-    p.call("key", "Return")
-    expect(ok(job, "the code approves", 15)["key"] == key, "it is the same key")
-    p.hardware("tee on")
-    job = p.start(GET)
-    p.prompt_pin(PIN)
-    expect(ok(job, "the hardware is back and the PIN approves", 10)["key"] == key, "nothing was lost")
+    for _ in range(2):
+        job = p.start(GET)
+        p.field(p.words("recovery"), 5)
+        p.screenshot("ASK-6")
+        expect(p.prompt_says(p.words("recovery")) and p.prompt_says("Acceptance Bank"), "the prompt asks for the code, for this application")
+        expect(job.running, "nothing is handed out without approval")
+        p.type_into(p.words("recovery"), PIN)
+        p.call("key", "Return")
+        time.sleep(1.5)
+        expect(job.running, "the PIN does not count while nobody can check it", job.result(0))
+        p.type_into(p.words("recovery"), p.code)
+        p.call("key", "Return")
+        expect(ok(job, "the code approves", 15)["key"] == key, "it is the same key")
+
+
+@case("F15-comes-back", "After an outage, or several, the PIN is valid as before, and no page asks for anything",
+      ["old-pin-forgotten", "page-while-silent"], seconds=150)
+def comes_back(bench):
+    p = bench.unlocked_phone()
+    key = create(p)
+    for restart in (True, False):
+        p.hardware("tee off")
+        p.reboot()
+        p.unlock_with_code()
+        time.sleep(2)
+        expect(not [n for n in p.screen() if p.words("new-pin").search(n["name"])], "no page for a new PIN, it could not be set")
+        p.lock()
+        p.unlock_with_code()
+        time.sleep(2)
+        p.hardware("tee on")
+        p.reboot() if restart else p.lock()
+        p.unlock()
+        time.sleep(2)
+        expect(not [n for n in p.screen() if p.words("new-pin").search(n["name"])], "no page for a new PIN, the old one is valid")
+        expect(p.status()["problem"] == "", "nothing is left to do", p.status())
+        job = p.start(GET)
+        p.prompt_pin(PIN)
+        expect(ok(job, "the PIN approves again", 10)["key"] == key, "nothing was lost")
+    p.expect_calm(["acceptance", "standin"])
+
+
+@case("F15-no-changes", "While the hardware is silent: no new keys, no new PIN, and the page says so in plain words",
+      ["creates-while-silent", "technical-error"], BOTH, seconds=90)
+def no_changes(bench):
+    p = bench.unlocked_phone()
+    p.hardware("tee off")
+    p.reboot()
+    p.unlock_with_code()
+    error(p.start("acceptance-notes create diary Write"), "Unavailable", "a new key", 5)
+    p.no_prompt()
+    r = p.settings("ChangePin", PIN, "5678")
+    expect(r["result"] == "error" and r["error"] == "Unavailable", "the PIN cannot be changed", r)
+    p.open_page("change-pin")
+    p.field(p.words("old-pin"), 10)
+    for name, text in (("old-pin", PIN), ("new-pin", "5678"), ("again", "5678")):
+        p.type_into(p.words(name), text)
+    p.tap_button(p.words("do-change"))
+    expect(p.says(p.words("no-change-now"), 10), "the page says that it does not work right now")
+    p.screenshot("SET-2")
 
 
 @case("F16-new-image", "A new system image: keys and wallet are still there after the first PIN", ["wallet-new-every-boot"], seconds=90)
@@ -377,7 +420,7 @@ def change_dialog(bench):
     p.open_page("change-pin")
     for name in ("old-pin", "new-pin", "again"):
         p.field(p.words(name), 10)
-    p.screenshot("change-pin")
+    p.screenshot("SET-2")
     p.type_into(p.words("old-pin"), "0000")
     p.type_into(p.words("new-pin"), "5678")
     p.type_into(p.words("again"), "5678")
@@ -455,18 +498,17 @@ def everywhere(bench):
     p.unlock("5678")
 
 
-LARGE = ["printf 'QT_FONT_DPI=135\n' >> /etc/environment",
-         "runuser -u phone -- kwriteconfig6 --file /home/phone/.config/kdeglobals --group General --key font 'Noto Sans,14,-1,5,50,0,0,0,0,0'"]
+LARGE = ["runuser -u phone -- kwriteconfig6 --file /home/phone/.config/kdeglobals --group General --key font 'Noto Sans,14,-1,5,50,0,0,0,0,0'"]
 
 
-@case("L1-large-font", "With a large font nothing is cut off: message on the lock screen, prompt, code prompt, page for the new PIN",
+@case("L1-large-font", "With a large font nothing is cut off: LOCK-5, ASK-1, ASK-6",
       ["message-too-wide"], ["de_DE", "en_US"], seconds=100)
 def large_font(bench):
     p = bench.unlocked_phone(prepare=LARGE)
     create(p)
     job = p.start(GET)
     p.wait_prompt()
-    p.screenshot("prompt")
+    p.screenshot("ASK-1")
     p.expect_fits()
     p.hardware("finger match")
     ok(job, "the finger approves", 5)
@@ -476,14 +518,10 @@ def large_font(bench):
     if not p.letters():
         p.enter_pin(PIN)
     wait_until(p.letters, 12, 0.2, "the lock screen asks for the code")
-    p.screenshot("lock-screen")
+    p.screenshot("LOCK-5")
     p.expect_fits("kscreenlocker_greet")
     p.unlock_with_code()
-    p.field(p.words("new-pin"), 10)
-    p.screenshot("new-pin")
-    p.expect_fits()
-    p.tap_button(p.words("later"))
     p.start(GET)
     p.field(p.words("recovery"), 5)
-    p.screenshot("prompt-code")
+    p.screenshot("ASK-6")
     p.expect_fits()

@@ -7,7 +7,9 @@ from phone import Failure
 
 UUID = "3f0c5a52-6a1c-4b8e-9d3a-0d6b1a2c3e4f"
 PASSWORD = "radio waves"
-NETWORK = ["systemctl unmask NetworkManager.service", "systemctl enable --now NetworkManager.service",
+NETWORK = ["printf 'polkit.addRule(function(a, s) { if (a.id.indexOf(\"org.freedesktop.NetworkManager.settings.modify.own\") == 0) return"
+           " polkit.Result.YES; });' > /etc/polkit-1/rules.d/10-seat.rules",  # as for the active session of a phone
+           "systemctl unmask NetworkManager.service", "systemctl enable --now NetworkManager.service",
            "nmcli connection add type wifi con-name home connection.uuid %s ifname '*' ssid home wifi-sec.key-mgmt wpa-psk"
            " wifi-sec.psk-flags 1 connection.permissions user:phone" % UUID,
            "nmcli connection add type vpn con-name work vpn-type openvpn connection.uuid %s ifname '*'"

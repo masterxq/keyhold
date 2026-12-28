@@ -10,7 +10,10 @@ ADDITION = """
     property int lockedOut: 0
     property bool codeNeeded: false
     property bool deaf: false
+    property bool codeWanted: false  // "Forgot PIN?" was tapped
+    onCodeWantedChanged: { isKeyboardMode = codeWanted; if (codeWanted) pinLabel = german ? "Wiederherstellungscode eingeben" : "Enter the recovery code"; }
     onLockedOutChanged: LETTERS
+        if (codeWanted) return;
         if (lockedOut > 0) pinLabel = german ? "Zu viele Versuche. Noch " + lockedOut + " Sekunden." : "Too many attempts. " + lockedOut + " seconds left.";
         else if (pinLabel !== wrongPinLabel) resetPinLabel();
     }
@@ -52,9 +55,10 @@ if "swallows-keys" not in MISTAKE:
         }
 """)
     text = text.replace("            graceLockTimer.restart();", """            if (root.deaf) root.codeNeeded = true;
-            if (root.codeNeeded) {
+            if (root.codeNeeded || root.codeWanted) {
                 root.waitingForAuth = false;
                 root.resetPassword();
+                root.pinLabel = root.codeLabel;
                 codeTimer.restart();
             } else graceLockTimer.restart();""")
 if "no-code-message" not in MISTAKE:
@@ -67,4 +71,26 @@ text = open(KEYPAD).read()
 if "message-too-wide" not in MISTAKE:
     text = text.replace("            text: root.lockScreenState.pinLabel\n", "            text: root.lockScreenState.pinLabel\n"
                         "            Layout.maximumWidth: 360; wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter\n")
+if "no-forgot-link" not in MISTAKE:
+    end = text.rindex("}")
+    text = text[:end] + """
+    Button {
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 70 }
+        z: 10
+        palette.windowText: "white"
+        visible: root.lockScreenState.lockedOut > 0 && !root.lockScreenState.codeWanted
+        flat: true
+        text: root.lockScreenState.german ? "PIN vergessen?" : "Forgot PIN?"
+        onClicked: root.lockScreenState.codeWanted = true
+    }
+""" + text[end:]
 open(KEYPAD, "w").write(text)
+BAR = os.path.join(os.path.dirname(PATH), "PasswordBar.qml")
+text = open(BAR).read()
+if "no-letters" not in MISTAKE:
+    text = text.replace("    // hidden textfield so", """    readonly property bool wantsLetters: isKeypadOpen && lockScreenState.isKeyboardMode
+    onWantsLettersChanged: if (wantsLetters) lettersTimer.restart()
+    Timer { id: lettersTimer; interval: 400; onTriggered: { textField.forceActiveFocus(); Keyboards.KWinVirtualKeyboard.active = true; } }
+
+    // hidden textfield so""", 1)
+open(BAR, "w").write(text)

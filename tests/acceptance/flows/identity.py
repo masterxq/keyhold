@@ -24,7 +24,7 @@ def imposters(bench):
     denied("bash -c \"exec -a /usr/bin/acceptance-bank /home/phone/acceptance-bank%s\"" % tail.replace("'", ""), "a borrowed argv[0]")
     denied("systemd-run --user --quiet --pipe --wait --unit=app-org.example.acceptance\\\\x2dbank@1.service /home/phone/acceptance-bank" + tail,
            "a unit with the name of the application")
-    denied("unshare -Urm bash -c 'mount --bind /home/phone/acceptance-bank /usr/bin/acceptance-bank && exec /usr/bin/acceptance-bank%s'"
+    denied("unshare -Umc --keep-caps bash -c 'mount --bind /home/phone/acceptance-bank /usr/bin/acceptance-bank && exec /usr/bin/acceptance-bank%s'"
            % tail.replace("'", ""), "another file under the same path in a namespace of its own")
     denied("/acceptance/clients/vault-script", "a script")
     p.no_prompt()

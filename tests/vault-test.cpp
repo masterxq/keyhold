@@ -19,6 +19,7 @@
 #include <fstream>
 #include <map>
 #include <set>
+#include <sstream>
 
 using namespace keyhold;
 namespace fs = std::filesystem;
@@ -651,6 +652,24 @@ TEST(the_old_pin_ends_with_its_change)
     CHECK(bench.vault->restore(Uid, pin(code), pin("5555"), restored).ok());
     CHECK(!bench.stateContains("retired"));
     oldFiles("4444", "5555");
+
+    // nor is there a way back when the store that knew of it is damaged, in whatever place the enrolment is
+    for (const std::string now : {"5555", "7777"}) {
+        if (now == "7777")
+            CHECK(bench.vault->changePin(Uid, pin("6666"), pin(now)).ok());
+        fs::copy_file(file, copy, fs::copy_options::overwrite_existing);
+        fs::remove(bench.work / "state/1000.previous.json");
+        std::ofstream(file, std::ios::trunc) << "{";
+        bench.restart();
+        CHECK(bench.vault->restore(Uid, pin(code), pin("6666"), restored).ok());
+        fs::copy_file(file, bench.work / "now", fs::copy_options::overwrite_existing);
+        fs::copy_file(copy, file, fs::copy_options::overwrite_existing);
+        bench.restart();
+        CHECK(bench.unlock(now) != Result::Ok && bench.wallet().empty());
+        fs::copy_file(bench.work / "now", file, fs::copy_options::overwrite_existing);
+        bench.restart();
+        CHECK(bench.unlock("6666") == Result::Ok);
+    }
 }
 
 TEST(many_pin_changes_leave_nothing_behind)
@@ -923,6 +942,63 @@ TEST(only_the_code_that_was_shown)
         CHECK(bench.vault->confirmRecovery(Uid, first).result == Result::NotFound);
         CHECK(bench.letsIn(std::string(second.text())) && bench.letsIn("2222") && bench.wallet() == wallet);
     }
+}
+
+TEST(a_code_ends_with_the_pin_it_was_made_with)
+{
+    Bench bench;
+    Secret first;
+    Secret second;
+    // before the set-up: the enrolment for the second page took the place of the first one, and then it failed
+    CHECK(bench.vault->beginRecovery(Uid, pin("1111"), first).ok());
+    bench.control("fail import 1 1");
+    CHECK(bench.vault->beginRecovery(Uid, pin("1111"), second).result == Result::Unavailable);
+    CHECK(bench.vault->confirmRecovery(Uid, first).result == Result::NotFound);
+    CHECK(!bench.vault->status(Uid).setUp && bench.letsIn("1111"));
+    // a wrong PIN on another page takes nothing away
+    CHECK(bench.vault->beginRecovery(Uid, pin("1111"), first).ok());
+    CHECK(bench.vault->beginRecovery(Uid, pin("9999"), second).result == Result::WrongPin);
+    CHECK(bench.vault->confirmRecovery(Uid, first).ok() && bench.letsIn("1111"));
+    const std::string key = bench.create("1111");
+    CHECK(bench.vault->beginRecovery(Uid, pin("1111"), second).ok());
+    CHECK(bench.vault->beginRecovery(Uid, pin("9999"), first).result == Result::WrongPin);
+    CHECK(bench.vault->confirmRecovery(Uid, second).ok());
+
+    // another PIN while the code is on the screen: a new key, which this code has never seen
+    CHECK(bench.vault->beginRecovery(Uid, pin("1111"), first).ok());
+    CHECK(bench.vault->changePin(Uid, pin("1111"), pin("2222")).ok());
+    CHECK(bench.vault->confirmRecovery(Uid, first).result == Result::NotFound);
+    CHECK(bench.letsIn("2222") && bench.letsIn(std::string(second.text())) && !bench.letsIn(std::string(first.text())));
+    bench.control("wipe");
+    bench.restart();
+    Vault::Restored restored;
+    CHECK(bench.vault->restore(Uid, second, pin("3333"), restored).ok() && restored.keys == 1 && bench.get("3333") == key);
+}
+
+TEST(earlier_pins_take_no_place_among_the_failures)
+{
+    Bench bench;
+    bench.configured = "software";
+    bench.restart();
+    bench.code("1111");
+    std::string now = "1111";
+    for (int i = 0; i < 5; ++i) {
+        CHECK(bench.unlock("9999") == Result::WrongPin);
+        const std::string next = std::to_string(2000 + i);
+        // the count of the one before is not that of the new one
+        CHECK(bench.vault->changePin(Uid, pin(now), pin(next)).ok());
+        now = next;
+    }
+    CHECK(bench.unlock("9999") == Result::WrongPin);
+    std::ifstream in(bench.work / "software/failures");
+    const std::string content((std::istreambuf_iterator<char>(in)), {});
+    CHECK(content.size() == 32768);
+    // each of the two copies: a line of its own, and the only PIN that has failures
+    size_t lines = 0;
+    std::istringstream text(content);
+    for (std::string line; std::getline(text, line);)
+        lines += !line.empty();
+    CHECK(lines >= 3 && lines <= 4);
 }
 
 TEST(crash_while_the_code_changes)

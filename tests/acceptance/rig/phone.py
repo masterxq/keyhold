@@ -5,14 +5,12 @@ import os
 import subprocess
 import threading
 import time
+import zlib
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 IMAGE = os.environ.get("KEYHOLD_ACCEPTANCE_IMAGE", "keyhold-acceptance:latest")
-USER, UID, PIN = "phone", 1000, "1234"
+USER, PIN = "phone", "1234"
 WIDTH, HEIGHT, SCALE = 415, 946, 2.6
-SESSION = ["-u", USER, "-e", "XDG_RUNTIME_DIR=/run/user/%d" % UID,
-           "-e", "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%d/bus" % UID, "-e", "HOME=/home/" + USER,
-           "-e", "LANG=C.UTF-8", "-w", "/home/" + USER]
 
 
 class Failure(AssertionError):
@@ -67,6 +65,11 @@ class Job:
 class Phone:
     def __init__(self, name, language="en_US", output=None):
         self.name, self.language, self.output = "keyhold-acc-" + name, language, output
+        # A user id of its own: some limits of the kernel (inotify) count per id, also those of the user of this machine.
+        self.uid = 20000 + zlib.crc32(self.name.encode()) % 40000
+        self.session = ["-u", USER, "-e", "XDG_RUNTIME_DIR=/run/user/%d" % self.uid,
+                        "-e", "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%d/bus" % self.uid, "-e", "HOME=/home/" + USER,
+                        "-e", "LANG=C.UTF-8", "-w", "/home/" + USER]
         self.agent = None
         self.shots = 0
 
@@ -75,9 +78,9 @@ class Phone:
         subprocess.run(["docker", "rm", "-f", self.name], capture_output=True)
         command = ["docker", "run", "-d", "--name", self.name, "--hostname", "phone", "--cgroupns=private",
                    "--security-opt", "writable-cgroups=true", "--security-opt", "apparmor=unconfined",
-                   "--cap-add", "SYS_ADMIN", "--cap-add", "SYS_NICE", "--ulimit", "core=1:1", "--network", "none",
+                   "--cap-add", "SYS_ADMIN", "--cap-add", "SYS_NICE", "--cap-add", "SYS_PTRACE", "--ulimit", "core=1:1", "--network", "none",
                    "--tmpfs", "/run", "--tmpfs", "/run/lock", "--tmpfs", "/tmp:exec", "--shm-size", "512m",
-                   "--memory", "6g", "--memory-swap", "6g", "--cpus", os.environ.get("KEYHOLD_ACCEPTANCE_CPUS", "4"),
+                   "--memory", "6g", "--memory-swap", "6g", "--cpus", os.environ.get("KEYHOLD_ACCEPTANCE_CPUS", "2"),
                    "-v", HERE + ":/acceptance:ro"]
         if os.path.exists("/dev/dri/renderD128"):
             command += ["--device", "/dev/dri/renderD128"]
@@ -88,6 +91,7 @@ class Phone:
         if r.returncode:
             raise BenchError(r.stderr)
         self._system_ready()
+        self.root("groupmod -g %d phone && usermod -u %d phone && chown -R phone: /home/phone" % (self.uid, self.uid))
         self.root("printf 'LANG=%s.UTF-8\\n' > /etc/default/locale" % self.language)
         if packages:
             self.root("DEBIAN_FRONTEND=noninteractive dpkg -i /debs/*.deb && systemctl daemon-reload", timeout=120)
@@ -108,7 +112,10 @@ class Phone:
     def _session_ready(self):
         if not wait_until(lambda: self.user("qdbus6 org.kde.plasmashell /Mobile", check=False).returncode == 0, 60, 0.2):
             raise BenchError("no Plasma session:\n" + self.root("journalctl -b -n 40 --no-pager").stdout)
+        self.watcher = self.start("dbus-monitor --session \"interface='org.freedesktop.Notifications',member='Notify'\""
+                                  " > /tmp/notifications.txt")
         self._connect()
+        self.call("windows_added")
 
     def reboot(self, session=True):
         """Memory is gone, the disk stays."""
@@ -127,7 +134,7 @@ class Phone:
         return self._exec([], script, check, timeout, stdin)
 
     def user(self, script, check=True, timeout=60, stdin=None):
-        return self._exec(SESSION, script, check, timeout, stdin)
+        return self._exec(self.session, script, check, timeout, stdin)
 
     def _exec(self, options, script, check, timeout, stdin):
         r = subprocess.run(["docker", "exec", "-i", *options, self.name, "bash", "-c", script], capture_output=True,
@@ -139,13 +146,13 @@ class Phone:
     def start(self, script):
         """Starts a program with the environment of the session, like an app."""
         wrapped = ("set -a; eval \"$(systemctl --user show-environment)\"; set +a; exec " + script)
-        return Job(subprocess.Popen(["docker", "exec", *SESSION, self.name, "bash", "-c", wrapped],
+        return Job(subprocess.Popen(["docker", "exec", *self.session, self.name, "bash", "-c", wrapped],
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
 
     # ---- the session from inside
     def _connect(self):
         self._disconnect()
-        self.agent = subprocess.Popen(["docker", "exec", "-i", *SESSION, self.name, "python3", "/acceptance/rig/inside.py"],
+        self.agent = subprocess.Popen(["docker", "exec", "-i", *self.session, self.name, "python3", "/acceptance/rig/inside.py"],
                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
     def _disconnect(self):
@@ -195,10 +202,11 @@ class Phone:
         wait_until(lambda: self.locked() and self.screen("kscreenlocker_greet"), 10, what="lock screen appears")
         time.sleep(0.5)
 
-    def open_keypad(self):
+    def open_keypad(self, letters=False):
+        """letters: the keyboard with letters is fine as well."""
         def shown():
             names = [n["name"] for n in self.screen("kscreenlocker_greet")]
-            return "1" in names and "0" in names
+            return "1" in names and "0" in names or letters and self.letters()
         for _ in range(5):
             if shown():
                 return
@@ -224,3 +232,32 @@ class Phone:
         begin = time.monotonic()
         wait_until(lambda: not self.locked(), 10, 0.02, "the right PIN unlocks the screen")
         return time.monotonic() - begin
+
+    def lock_screen_says(self, pattern, seconds=3):
+        return wait_until(lambda: any(pattern.search(n["name"]) for n in self.screen("kscreenlocker_greet")), seconds, 0.05)
+
+    @staticmethod
+    def pause(seconds):
+        time.sleep(seconds)
+
+    # ---- nothing unexpected
+    def notifications(self):
+        """Summary and body of every notification since the session started."""
+        lines = self.user("cat /tmp/notifications.txt", check=False).stdout.split("member=Notify")[1:]
+        out = []
+        for block in lines:
+            strings = [x.split('"', 1)[1].rsplit('"', 1)[0] for x in block.splitlines() if x.strip().startswith("string ")]
+            out.append({"app": strings[0], "summary": strings[2], "body": strings[3]} if len(strings) > 3 else {"raw": strings})
+        return out
+
+    def surprises(self, expected=()):
+        """Windows and dialogs that came up and that the case does not expect."""
+        known = ("plasmashell", "kwin_wayland", "plasma-keyboard", "org.kde.plasma.keyboard") + tuple(expected)
+        out = ["window: %s: %s" % (w["program"], w["title"]) for w in self.call("windows_added")
+               if w["kind"] in ("window", "dialog", "notification") and not any(k in w["program"] for k in known)]
+        return out + ["notification: %s" % n for n in self.notifications()]
+
+    def expect_calm(self, expected=()):
+        found = self.surprises(expected)
+        if found:
+            raise Failure("unexpected on the screen: " + "; ".join(found))

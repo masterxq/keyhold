@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Acceptance tests of keyhold. See README.md.
+
+  run --image               builds the container image
+  run [options] [case...]   runs cases; a name may be the beginning of one ("F2", "F2-chromium") or a flow
+      --list                shows the cases
+      --jobs N              so many at once (default 4)
+      --proof               stand-ins only: every case has to pass, and to fail with each of its mistakes
+      --out FOLDER          screenshots, journals and results.json (default: a new folder in the temporary directory)
+"""
+import argparse
+import importlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+from concurrent.futures import ThreadPoolExecutor
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [os.path.join(HERE, "rig"), os.path.join(HERE, "flows")]
+
+
+def one(work):
+    import case
+    c, language, mistake, folder, number = work
+    label = c.name + ("" if language == c.languages[0] else "/" + language[:2]) + ("!" + mistake if mistake else "")
+    output = os.path.join(folder, label.replace("/", "-").replace("!", "--"))
+    os.makedirs(output, exist_ok=True)
+    bench = case.Bench("%s-%d" % (re.sub(r"[^a-z0-9]", "", c.name.lower())[:24], number), language, output, mistake)
+    start, verdict, reason = time.monotonic(), "green", ""
+    try:
+        c.function(bench)
+    except AssertionError as e:
+        verdict, reason = "red", str(e)
+    except Exception as e:
+        verdict, reason = "BENCH", "%s: %s" % (type(e).__name__, str(e)[-500:])
+        with open(os.path.join(output, "trace.txt"), "w") as f:
+            f.write(traceback.format_exc())
+    bench.close(verdict != "green")
+    good = verdict == ("red" if mistake else "green")
+    seconds = round(time.monotonic() - start)
+    shown = verdict if not mistake else {"red": "red as it should", "green": "GREEN DESPITE THE MISTAKE"}.get(verdict, verdict)
+    print("%-26s %-52s %4d s  %s" % (shown, label, seconds, "; ".join([reason] * bool(reason) + bench.notes)[:300]), flush=True)
+    return {"case": label, "flow": c.flow, "verdict": verdict, "good": good, "seconds": seconds, "reason": reason, "notes": bench.notes}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--image", action="store_true")
+    parser.add_argument("--list", action="store_true")
+    parser.add_argument("--proof", action="store_true")
+    parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--out")
+    parser.add_argument("cases", nargs="*")
+    options = parser.parse_args()
+    if options.image:
+        return subprocess.call(["docker", "build", "-t", "keyhold-acceptance:latest", "-f", os.path.join(HERE, "image/Dockerfile"), HERE])
+    import case
+    import setup
+    for name in sorted(os.listdir(os.path.join(HERE, "flows"))):
+        if name.endswith(".py"):
+            importlib.import_module(name[:-3])
+    real = not setup.STANDIN
+    chosen = [c for c in case.CASES.values() if not options.cases or any(c.name.startswith(n) and
+              (len(c.name) == len(n) or not (n[-1].isdigit() and c.name[len(n)].isdigit())) for n in options.cases)]
+    if options.list:
+        for c in chosen:
+            print("%-34s %s%s" % (c.name, c.title, "  [%s]" % c.needs if c.needs else ""))
+        return 0
+    if not chosen:
+        sys.exit("no such case")
+    folder = os.path.abspath(options.out) if options.out else tempfile.mkdtemp(prefix="keyhold-acceptance-")
+    os.makedirs(folder, exist_ok=True)
+    work = []
+    for c in chosen:
+        if options.proof and c.needs:
+            continue
+        for language in c.languages:
+            if not (c.needs == "packages" and not real):
+                work.append((c, language, None, folder))
+        if options.proof:
+            work += [(c, c.languages[0], m, folder) for m in c.mistakes]
+    work.sort(key=lambda w: -w[0].seconds)
+    with ThreadPoolExecutor(options.jobs) as pool:
+        results = list(pool.map(one, [(*w, n) for n, w in enumerate(work)]))
+    with open(os.path.join(folder, "results.json"), "w") as f:
+        json.dump(results, f, indent=1)
+    bad = [r for r in results if not r["good"]]
+    print("%d of %d as they should be; %s" % (len(results) - len(bad), len(results), folder))
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

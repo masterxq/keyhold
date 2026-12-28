@@ -103,6 +103,8 @@ def key(name):
 def text(value):
     for ch in value:
         device().keysym(ord(ch))
+        if ch.isupper():
+            device().keysym(0xFFE1)  # otherwise Shift stays pressed for the next character
         time.sleep(0.02)
 
 
@@ -140,20 +142,20 @@ def screenshot(path):
 SHOWN = (Atspi.StateType.SHOWING, Atspi.StateType.VISIBLE)
 
 
-def _walk(node, app, out, depth):
+def _walk(node, app, out, depth, origin=(0, 0)):
     if node is None or depth > 60:
         return
     try:
         states = node.get_state_set()
         role = node.get_role_name()
-        if depth > 1 and not all(states.contains(s) for s in SHOWN):
+        if depth > 0 and not all(states.contains(s) for s in SHOWN):
             return
         name = node.get_name() or ""
         rect = None
         component = node.get_component_iface()
         if component:
             e = component.get_extents(Atspi.CoordType.WINDOW)
-            rect = [e.x, e.y, e.width, e.height]
+            rect = [e.x + origin[0], e.y + origin[1], e.width, e.height]
         content = ""
         if node.get_text_iface() is not None:
             content = Atspi.Text.get_text(node, 0, -1) or ""
@@ -163,7 +165,7 @@ def _walk(node, app, out, depth):
                         "focused": states.contains(Atspi.StateType.FOCUSED),
                         "active": states.contains(Atspi.StateType.ACTIVE), "depth": depth})
         for i in range(node.get_child_count()):
-            _walk(node.get_child_at_index(i), app, out, depth + 1)
+            _walk(node.get_child_at_index(i), app, out, depth + 1, origin)
     except GLib.Error:
         return
 
@@ -174,6 +176,8 @@ def tree(apps=None):
     Atspi.set_timeout(400, 1000)  # a program that waits for the wallet does not answer; go on without it
     desktop = Atspi.get_desktop(0)
     out = []
+    # rectangles are relative to the window; those of applications begin below the status bar
+    origins = {w["pid"]: (w["x"], w["y"]) for w in windows() if w["kind"] in ("window", "dialog")} if not apps else {}
     for i in range(desktop.get_child_count()):
         try:
             app = desktop.get_child_at_index(i)
@@ -181,11 +185,12 @@ def tree(apps=None):
                 continue
             app.clear_cache()
             name = app.get_name() or ""
+            origin = origins.get(app.get_process_id(), (0, 0))
         except GLib.Error:
             continue
         if apps and name not in apps:
             continue
-        _walk(app, name, out, 0)
+        _walk(app, name, out, 0, origin)
     return out
 
 
@@ -196,24 +201,87 @@ def dbus(bus, dest, path, interface, method, signature=None, args=(), timeout=50
     return result.unpack()
 
 
-def kwin(script):
-    """Runs a script in KWin (the window manager's own view); print() lines come back through the journal."""
-    path = "/tmp/acceptance-%d.js" % time.monotonic_ns()
-    with open(path, "w") as f:
-        f.write(script)
-    number = dbus("session", "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "loadScript", "(ss)", [path, path])[0]
-    dbus("session", "org.kde.KWin", "/Scripting/Script%d" % number, "org.kde.kwin.Script", "run")
-    time.sleep(0.2)
-    dbus("session", "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", "(s)", [path])
-    os.remove(path)
+class Windows:
+    """The windows as KWin sees them. A script in KWin tells every new one, so that none is missed between two looks."""
+
+    INTERFACE = """<node><interface name="org.example.acceptance"><method name="tell">
+        <arg type="s" direction="in"/><arg type="s" direction="in"/></method></interface></node>"""
+    DESCRIBE = """const describe = w => JSON.stringify({program: w.resourceClass, title: w.caption, pid: w.pid,
+        kind: w.notification || w.criticalNotification || w.onScreenDisplay ? "notification" : w.dialog ? "dialog"
+            : w.normalWindow ? "window" : "other", x: w.clientGeometry.x, y: w.clientGeometry.y, active: w.active, minimized: w.minimized, layer: w.layer});
+        const tell = (what, w) => callDBus("%s", "/windows", "org.example.acceptance", "tell", what, w ? describe(w) : "");"""
+
+    def __init__(self):
+        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        self.told = []
+        self.bus.register_object("/windows", Gio.DBusNodeInfo.new_for_xml(self.INTERFACE).interfaces[0], self._tell, None, None)
+        self.describe = self.DESCRIBE.replace("%s", self.bus.get_unique_name())
+        self.run(self.describe + "workspace.windowAdded.connect(w => tell('added', w));", keep=True)
+
+    def _tell(self, connection, sender, path, interface, method, parameters, invocation):
+        what, window = parameters.unpack()
+        self.told.append((what, dict(json.loads(window), at=time.time()) if window else None))
+        invocation.return_value(None)
+
+    def run(self, script, keep=False):
+        path = "/tmp/acceptance-%d.js" % time.monotonic_ns()
+        with open(path, "w") as f:
+            f.write(script)
+        number = dbus("session", "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "loadScript", "(ss)", [path, path])[0]
+        dbus("session", "org.kde.KWin", "/Scripting/Script%d" % number, "org.kde.kwin.Script", "run")
+        if not keep:
+            dbus("session", "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", "(s)", [path])
+        os.remove(path)
+
+    def pump(self):
+        while GLib.MainContext.default().iteration(False):
+            pass
+
+    def now(self):
+        self.pump()
+        keep = [t for t in self.told if t[0] == "added"]
+        self.told = []
+        self.run(self.describe + "for (const w of workspace.windowList()) tell('list', w); tell('end', null);")
+        end = time.monotonic() + 5
+        while not any(what == "end" for what, _ in self.told):
+            self.pump()
+            time.sleep(0.005)
+            if time.monotonic() > end:
+                raise TimeoutError("KWin does not tell its windows")
+        listed = [w for what, w in self.told if what == "list"]
+        self.told = keep + [t for t in self.told if t[0] == "added"]
+        return listed
+
+    def added(self):
+        self.now()
+        return [w for what, w in self.told if what == "added"]
+
+
+_windows = None
+
+
+def _the_windows():
+    global _windows
+    if _windows is None:
+        _windows = Windows()
+    return _windows
+
+
+def windows():
+    return _the_windows().now()
+
+
+def windows_added():
+    """Every window since the session agent was started."""
+    return _the_windows().added()
 
 
 def bring_to_front(program):
-    kwin("for (const w of workspace.windowList()) if (w.resourceClass.toLowerCase().includes(%s)) workspace.activeWindow = w;"
-         % json.dumps(program.lower()))
+    _the_windows().run("for (const w of workspace.windowList()) if (w.resourceClass.toLowerCase().includes(%s))"
+                       " workspace.activeWindow = w;" % json.dumps(program.lower()))
 
 
-CALLS = {f.__name__: f for f in (tap, swipe, key, text, screenshot, tree, dbus, bring_to_front)}
+CALLS = {f.__name__: f for f in (tap, swipe, key, text, screenshot, tree, dbus, bring_to_front, windows, windows_added)}
 
 
 def main():

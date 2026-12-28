@@ -1,0 +1,13 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Asks for the key of acceptance-bank as a script, which has no identity of its own."""
+import json
+
+import dbus
+
+NAME = "io.github.masterxq.Keyhold1"
+try:
+    dbus.SystemBus().call_blocking(NAME, "/io/github/masterxq/Keyhold1", NAME, "GetKey", "ssa{sv}", ("vault", "Give me", {}), timeout=20)
+    print(json.dumps({"result": "ok"}))
+except dbus.DBusException as e:
+    print(json.dumps({"result": "error", "error": e.get_dbus_name().rsplit(".", 1)[-1]}))

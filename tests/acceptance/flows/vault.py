@@ -1,0 +1,489 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""F8 to F13, F15, F16: applications with keys of their own."""
+import re
+import subprocess
+import time
+
+from case import case, error, expect, ok, wait_until
+from phone import PIN, USER
+from setup import CHIP, CRASH_FILE, STORE
+
+REASON = "Open the vault with your money"
+CREATE = "acceptance-bank create vault '%s'" % REASON
+GET = "acceptance-bank get vault '%s'" % REASON
+BOTH = ["en_US", "de_DE"]
+
+
+def create(p, command=CREATE):
+    job = p.start(command)
+    p.wait_prompt()
+    p.hardware("finger match")
+    return ok(job, "the finger approves a new key")["key"]
+
+
+def gone(p, seconds=1.5):
+    wait_until(lambda: not p.prompt(), seconds, 0.05, "the prompt disappears")
+
+
+@case("F8-finger", "An application asks for its key: name and reason are shown, one touch is enough",
+      ["technical-name", "no-reason", "no-hint", "prompt-stays", "no-approval", "untranslated"], ["de_DE", "en_US"])
+def finger(bench):
+    p = bench.unlocked_phone()
+    key = create(p)
+    expect(re.fullmatch("[0-9a-f]{64}", key), "the key has 32 bytes", key)
+    gone(p)
+    job = p.start(GET)
+    p.wait_prompt()
+    expect(p.prompt_says("Acceptance Bank"), "the prompt names the application as the user knows it")
+    expect(not p.prompt_says(re.compile(r"org\.example|/usr/bin"), 0), "and shows nothing technical")
+    expect(p.prompt_says(REASON), "the prompt shows the reason")
+    expect(p.prompt_says(p.words("finger-or-pin")), "the prompt says that a finger is enough")
+    expect(p.prompt_says(p.words("cancel")), "the prompt can be cancelled, in the language of the user")
+    p.screenshot("prompt")
+    expect(job.running, "nothing is handed out without approval")
+    p.hardware("finger match")
+    expect(ok(job, "the finger approves", 3)["key"] == key, "it is the same key again")
+    gone(p)
+    p.expect_calm(["acceptance", "standin"])
+
+
+@case("F8-pin", "The PIN does the same as the finger", ["any-pin"])
+def pin(bench):
+    p = bench.unlocked_phone()
+    key = create(p)
+    job = p.start(GET)
+    p.prompt_pin("0000")
+    expect(p.prompt_says(p.words("wrong"), 5), "a wrong PIN is not accepted")
+    expect(job.running, "nothing is handed out for a wrong PIN")
+    p.prompt_pin(PIN)
+    expect(ok(job, "the PIN approves", 5)["key"] == key, "it is the same key")
+    gone(p)
+
+
+@case("F8-after-restart", "After a new start of the phone the finger works from the first PIN on, with the same key",
+      ["finger-never-ready"], seconds=80)
+def after_restart(bench):
+    p = bench.unlocked_phone()
+    key = create(p)
+    p.reboot()
+    p.unlock()
+    job = p.start(GET)
+    p.wait_prompt()
+    expect(p.prompt_says(p.words("finger-or-pin")), "the finger is offered right after the first PIN")
+    p.hardware("finger match")
+    expect(ok(job, "the finger approves after a new start", 5)["key"] == key, "it is the same key")
+
+
+@case("F8-rules", "Create never replaces, get never creates, delete asks, list does not", ["get-creates", "delete-unasked"])
+def rules(bench):
+    p = bench.unlocked_phone()
+    error(p.start(GET), "NotFound", "a key that was never made")
+    p.no_prompt()
+    key = create(p)
+    error(p.start(CREATE), "Exists", "a second key of the same name")
+    second = create(p, "acceptance-bank create approval.2 'Sign' --not-recoverable")
+    expect(second != key, "every key is a new one")
+    listed = ok(p.start("acceptance-bank list --background"), "the application lists its keys")["keys"]
+    expect(set(listed) == {"vault", "approval.2"} and listed["vault"]["recoverable"] and not listed["approval.2"]["recoverable"]
+           and not listed["vault"]["lost"], "the list has both keys with their properties", listed)
+    expect(ok(p.start("acceptance-notes list --background"), "another application lists its keys")["keys"] == {},
+           "an application sees only its own keys")
+    error(p.start("acceptance-notes get vault Mine"), "NotFound", "the key of another application")
+    job = p.start("acceptance-bank delete approval.2")
+    p.wait_prompt()
+    p.hardware("finger match")
+    ok(job, "deleting after approval")
+    error(p.start("acceptance-bank get approval.2 x"), "NotFound", "a deleted key")
+    for bad in ("UPPER", "a/b", "x" * 65):
+        error(p.start("acceptance-bank create '%s' x" % bad), "InvalidArgument", "the name %s" % bad[:10])
+
+
+@case("F9-not-recognised", "A finger that is not recognised is told, the PIN stays possible", ["silent-miss", "no-messages"], BOTH)
+def not_recognised(bench):
+    p = bench.unlocked_phone()
+    create(p)
+    job = p.start(GET)
+    p.wait_prompt()
+    p.hardware("finger miss")
+    expect(p.prompt_says(p.words("not-recognised")), "the prompt says that the finger was not recognised")
+    p.screenshot("not-recognised")
+    expect(job.running, "the request goes on")
+    p.hardware("finger match")
+    ok(job, "the next try with the finger works", 5)
+
+
+@case("F9-no-finger", "Without a finger or a sensor the prompt asks for the PIN right away and says why", ["no-hint"], BOTH)
+def no_finger(bench):
+    p = bench.unlocked_phone()
+    create(p)
+    p.hardware("sensor off")
+    job = p.start(GET)
+    p.wait_prompt()
+    expect(p.prompt_says(p.words("sensor")), "the prompt says that the sensor is not available")
+    p.prompt_pin(PIN)
+    ok(job, "the PIN approves without a sensor", 5)
+    p.hardware("sensor on")
+    p.hardware("finger clear")
+    p.lock()
+    p.unlock()
+    job = p.start(GET)
+    p.wait_prompt()
+    expect(not p.prompt_says(p.words("finger-or-pin"), 0.5), "without a stored finger none is mentioned")
+    p.prompt_pin(PIN)
+    ok(job, "the PIN approves without a finger", 5)
+
+
+@case("F10-locked-out", "Too many wrong PINs: the prompt says how long to wait, and then the right one works",
+      ["no-remaining-time", "no-messages"], BOTH)
+def locked_out(bench):
+    p = bench.unlocked_phone()
+    create(p)
+    job = p.start(GET)
+    p.wait_prompt()
+    for _ in range(12):
+        p.prompt_pin("0000")
+        if p.prompt_says(p.words("seconds"), 1.5):
+            break
+    else:
+        raise AssertionError("after 12 wrong PINs the prompt names no time to wait")
+    p.screenshot("locked-out")
+    p.prompt_pin(PIN)
+    time.sleep(1.5)
+    expect(job.running, "the right PIN does not count while locked out", job.result(0))
+    p.hardware("clock +90000")
+    p.prompt_pin(PIN)
+    ok(job, "the right PIN works afterwards", 5)
+    p.lock()
+    p.unlock()
+
+
+@case("F11-cancel-button", "Cancel: the prompt goes away and the application hears it", ["cancel-does-nothing"])
+def cancel_button(bench):
+    p = bench.unlocked_phone()
+    create(p)
+    job = p.start(GET)
+    p.tap_button(p.words("cancel"), p.wait_prompt())
+    error(job, "Cancelled", "cancelling", 3)
+    gone(p)
+
+
+@case("F11-lock", "Locking the phone ends the request and tells the applications to forget", ["prompt-survives-lock", "no-locked-signal"])
+def lock(bench):
+    p = bench.unlocked_phone()
+    create(p)
+    listener = p.start("acceptance-notes --background --listen 20000")
+    job = p.start(GET)
+    p.wait_prompt()
+    p.lock()
+    error(job, "Cancelled", "locking during a request", 3)
+    r = listener.result(5)
+    expect(r and r["result"] == "locked", "applications get the signal Locked", r)
+    p.unlock()
+    p.no_prompt(1)
+
+
+@case("F11-app-gone", "The application ends or takes its request back: the prompt goes with it", ["prompt-survives-app", "cancel-call-ignored"])
+def app_gone(bench):
+    p = bench.unlocked_phone()
+    create(p)
+    p.start(GET)
+    p.wait_prompt()
+    p.user("pkill -KILL -x acceptance-bank", check=False)
+    gone(p, 2)
+    job = p.start(GET + " --cancel-after 1500")
+    p.wait_prompt()
+    error(job, "Cancelled", "a request taken back", 4)
+    gone(p)
+
+
+@case("F11-switch", "Another application comes to the front: the prompt of the first one goes away", ["prompt-survives-switch"])
+def switch(bench):
+    p = bench.unlocked_phone()
+    create(p)
+    job = p.start(GET + " --stay 5000")
+    p.wait_prompt()
+    p.start("acceptance-notes --listen 8000 --background")
+    p.start("kdialog --msgbox other || acceptance-notes list --stay 5000")
+    p.start("acceptance-notes list --stay 6000")
+    error(job, "Cancelled", "leaving the application", 6)
+    gone(p, 2)
+
+
+@case("F12-background", "An application in the background gets no prompt", ["background-allowed"])
+def background(bench):
+    p = bench.unlocked_phone()
+    create(p)
+    error(p.start(GET + " --background"), "Denied", "a request without a window", 4)
+    p.no_prompt(0.5)
+
+
+@case("F12-two", "While one prompt is open a second application gets an answer and no prompt", ["two-prompts"])
+def two(bench):
+    p = bench.unlocked_phone()
+    create(p)
+    create(p, "acceptance-notes create diary 'Read the diary'")
+    job = p.start(GET)
+    p.wait_prompt()
+    error(p.start("acceptance-notes get diary 'Read the diary' --background"), ("Denied", "Busy"), "a second request", 4)
+    expect(p.prompt_says("Acceptance Bank") and not p.prompt_says("Acceptance Notes", 0.3), "the first prompt stays")
+    p.hardware("finger match")
+    ok(job, "the first request goes on", 5)
+    gone(p)
+
+
+@case("F13-fingers-changed", "After a change of the fingers the vault asks for the PIN once and says why",
+      ["new-finger-accepted", "no-hint"], BOTH)
+def fingers_changed(bench):
+    p = bench.unlocked_phone()
+    key = create(p)
+    p.hardware("finger add")
+    job = p.start(GET)
+    p.wait_prompt()
+    expect(p.prompt_says(p.words("changed")), "the prompt says that the fingers have changed")
+    p.screenshot("changed")
+    p.hardware("finger match")
+    time.sleep(1)
+    expect(job.running, "the new finger does not open the vault yet", job.result(0))
+    p.prompt_pin(PIN)
+    expect(ok(job, "the PIN approves", 5)["key"] == key, "it is the same key")
+    job = p.start(GET)
+    p.wait_prompt()
+    p.hardware("finger match")
+    ok(job, "from then on the finger works again", 5)
+
+
+@case("F10-lock-screen", "Too many wrong PINs on the lock screen: it counts down the seconds, then the right PIN works",
+      ["no-countdown"], BOTH, seconds=120)
+def lock_screen(bench):
+    p = bench.phone()
+    seconds = re.compile(r"\b(\d+)\s*(s|sek|sec)", re.I)
+
+    def left():
+        return next((int(m.group(1)) for m in (seconds.search(n["name"]) for n in p.screen("kscreenlocker_greet")) if m), None)
+    for _ in range(12):
+        p.enter_pin("0000")
+        if wait_until(left, 5, 0.1):
+            break
+    else:
+        raise AssertionError("after 12 wrong PINs the lock screen names no time to wait")
+    first = left()
+    p.screenshot("countdown")
+    time.sleep(3)
+    expect(left() is not None and 1 <= first - left() <= 6, "the seconds run down", [first, left()])
+    p.hardware("clock +90000")
+    expect(wait_until(lambda: left() is None, 5, 0.1), "the message goes when the time is over")
+    time.sleep(3)
+    p.unlock()
+
+
+@case("F15-code-unlocks", "The secure hardware is silent: the lock screen says so and shows letters, the code opens phone and wallet",
+      ["no-code-message", "no-letters", "swallows-keys", "message-too-wide", "silent-looks-wrong", "code-leaves-wallet-closed"], BOTH, seconds=90)
+def hardware_silent(bench):
+    p = bench.unlocked_phone()
+    ok(p.start("walletclient libsecret write a value"), "a program stores a value", 15)
+    time.sleep(6)
+    p.hardware("tee off")
+    p.reboot()
+    waiting = p.start("walletclient libsecret read a")
+    p.open_keypad(letters=True)
+    if not p.letters():
+        p.enter_pin(PIN)
+    expect(p.lock_screen_says(p.words("cannot-check"), 10), "the lock screen says that the PIN cannot be checked and asks for the code")
+    p.screenshot("letters")
+    bench.note("the code took %.1f s" % p.unlock_with_code())
+    r = ok(waiting, "the wallet opens with the code", 10)
+    expect(r["value"] == "value", "with its content", r)
+
+
+@case("F15-app-asks-code", "While the hardware is silent each access of an application needs the code; unlocking alone approves nothing",
+      ["unlock-is-approval", "outage-is-loss"], seconds=90)
+def app_asks_code(bench):
+    p = bench.unlocked_phone()
+    key = create(p)
+    p.hardware("tee off")
+    p.reboot()
+    p.unlock_with_code()
+    p.tap_button(p.words("later"), seconds=10)
+    job = p.start(GET)
+    p.field(p.words("recovery"), 5)
+    p.screenshot("prompt-code")
+    expect(job.running, "nothing is handed out without approval")
+    p.type_into(p.words("recovery"), PIN)
+    p.call("key", "Return")
+    time.sleep(1.5)
+    expect(job.running, "the PIN does not count while nobody can check it", job.result(0))
+    p.type_into(p.words("recovery"), p.code)
+    p.call("key", "Return")
+    expect(ok(job, "the code approves", 15)["key"] == key, "it is the same key")
+    p.hardware("tee on")
+    job = p.start(GET)
+    p.prompt_pin(PIN)
+    expect(ok(job, "the hardware is back and the PIN approves", 10)["key"] == key, "nothing was lost")
+
+
+@case("F16-new-image", "A new system image: keys and wallet are still there after the first PIN", ["wallet-new-every-boot"], seconds=90)
+def new_image(bench):
+    p = bench.unlocked_phone()
+    key = create(p)
+    ok(p.start("walletclient libsecret write a value"), "a program stores a value", 15)
+    time.sleep(7)
+    fresh = bench.phone("new", session=False, set_up=False)
+    fresh.root("systemctl stop keyhold.service; rm -rf %s %s /home/phone" % (STORE, CHIP))
+    # what an update of the image keeps, and the hardware, which is the same
+    archive = subprocess.run(["docker", "exec", p.name, "tar", "-C", "/", "-c", STORE[1:], "home/phone", CHIP[1:], "etc/shadow"], capture_output=True, check=True)
+    subprocess.run(["docker", "exec", "-i", fresh.name, "tar", "-C", "/", "-x"], input=archive.stdout, check=True)
+    fresh.root("chown -R phone: /home/phone; mv %s/accounts/%d %s/accounts/%d 2>/dev/null; sed -i 's/\"%d\"/\"%d\"/g' %s/*.json %s/*.json"
+               % (STORE, p.uid, STORE, fresh.uid, p.uid, fresh.uid, STORE, CHIP), check=False)
+    fresh.root("systemctl start keyhold.service")
+    fresh.start_session()
+    fresh.unlock()
+    r = ok(fresh.start("walletclient libsecret read a"), "the wallet opens on the new image", 10)
+    expect(r["value"] == "value", "with its content", r)
+    job = fresh.start(GET)
+    fresh.wait_prompt()
+    fresh.hardware("finger match")
+    expect(ok(job, "the application gets its key", 5)["key"] == key, "it is the same key")
+    fresh.expect_calm(["acceptance", "standin"])
+
+
+@case("F7-change-pin", "Changing the PIN: everything opens with the new one, now and after a new start",
+      ["pin-change-forgets-wallet", "pin-change-forgets-keys"], seconds=90)
+def change_pin(bench):
+    p = bench.unlocked_phone()
+    key = create(p)
+    ok(p.start("walletclient libsecret write a value"), "a program stores a value", 15)
+    r = p.settings("ChangePin", "0000", "5678")
+    expect(r["result"] == "error" and r["error"] == "WrongPin", "a wrong present PIN changes nothing", r)
+    expect(p.pam("login", "5678", PIN)[1][0] == 0, "the old PIN still is the right one")
+    r = p.settings("ChangePin", PIN, "5678")
+    expect(r["result"] == "ok", "the PIN is changed", r)
+    answers = p.pam("login", PIN, "5678")
+    expect(answers[0][0] != 0 and answers[1][0] == 0, "the new PIN counts and the old one does not", answers)
+    time.sleep(6)
+    p.reboot()
+    p.unlock("5678")
+    r = ok(p.start("walletclient libsecret read a"), "the wallet opens with the new PIN", 10)
+    expect(r["value"] == "value", "with its content", r)
+    job = p.start(GET)
+    p.prompt_pin("5678")
+    expect(ok(job, "the application key opens with the new PIN", 5)["key"] == key, "it is the same key")
+    p.expect_calm(["acceptance", "standin"])
+
+
+@case("F7-dialog", "The PIN is changed in one dialog with three fields, and no other follows", ["second-wallet-question", "untranslated"],
+      ["de_DE", "en_US"])
+def change_dialog(bench):
+    p = bench.unlocked_phone()
+    p.open_page("change-pin")
+    for name in ("old-pin", "new-pin", "again"):
+        p.field(p.words(name), 10)
+    p.screenshot("change-pin")
+    p.type_into(p.words("old-pin"), "0000")
+    p.type_into(p.words("new-pin"), "5678")
+    p.type_into(p.words("again"), "5678")
+    p.tap_button(p.words("do-change"))
+    expect(p.says(p.words("wrong")), "a wrong present PIN is named")
+    p.tap_on(p.field(p.words("old-pin"))["rect"])
+    for _ in range(6):
+        p.call("key", "BackSpace")
+    p.call("text", PIN)
+    p.tap_button(p.words("do-change"))
+    wait_until(lambda: p.pam("login", "5678")[0][0] == 0, 15, 0.5, "the new PIN is the right one")
+    time.sleep(2)
+    asked = [n["name"] for n in p.screen() if n["role"] in ("label", "dialog", "heading") and
+             re.search(r"wallet|brieftasche|keyring|schlüsselbund", n["name"], re.I)]
+    expect(not asked, "nobody asks about the wallet afterwards", asked)
+    p.lock()
+    p.unlock("5678")
+
+
+@case("F7-crash", "The service dies at any step of a change: what the account accepts opens everything, without a question",
+      ["pin-change-forgets-wallet"], seconds=400)
+def change_crash(bench):
+    p = bench.unlocked_phone()
+    key = create(p)
+    ok(p.start("walletclient libsecret write a value"), "a program stores a value", 15)
+    time.sleep(6)
+    now, other, tried = PIN, "5678", []
+    points = [x for x in p.crash_points() if re.search("pin|account|store", x)]
+    expect(points, "bench: the service names its steps", p.crash_points())
+    for point in points:
+        p.crash_at(point)
+        p.settings("ChangePin", now, other)
+        used = p.root("test -e %s && echo no || echo yes" % CRASH_FILE).stdout.strip() == "yes"
+        if not used:
+            p.root("rm -f " + CRASH_FILE)
+        else:
+            tried.append(point)
+        time.sleep(1)
+        accepted = [x for x, a in zip((now, other), p.pam("login", now, other)) if a[0] == 0]
+        expect(len(accepted) == 1, "%s: exactly one of the two PINs counts" % point, accepted)
+        p.reboot()
+        p.unlock(accepted[0])
+        r = p.start("walletclient libsecret read a").result(15)
+        expect(r and r.get("value") == "value", "%s: the wallet opens" % point, r)
+        job = p.start(GET)
+        p.prompt_pin(accepted[0])
+        r = job.result(10)
+        expect(r and r.get("key") == key, "%s: the application key opens" % point, r)
+        p.expect_calm(["acceptance", "standin"])
+        now, other = accepted[0], ({PIN, "5678"} - {accepted[0]}).pop()
+    expect(tried, "bench: at least one step was hit", points)
+    bench.note("died at: " + " ".join(tried))
+
+
+@case("F7-everywhere", "passwd, su, sudo and the console know the same PIN, passwd changes it for all, root cannot without it",
+      ["passwd-goes-past", "slow-wrong"], seconds=90)
+def everywhere(bench):
+    p = bench.unlocked_phone()
+
+    def works(pin):
+        return {"sudo": p.user("sudo -k; sudo -S -p '' true", stdin=pin + "\n", check=False).returncode == 0,
+                "su": p.user("su %s -c true" % USER, stdin=pin + "\n", check=False).returncode == 0,
+                "console": p.pam("login", pin)[0][0] == 0}
+    expect(all(works(PIN).values()), "the PIN works everywhere", works(PIN))
+    wrong = min(p.pam("login", "0000", "0000", "0000"), key=lambda a: a[1])  # PAM makes the delay random
+    expect(wrong[0] != 0 and wrong[1] < 3.2, "a wrong PIN is told in about the usual two seconds", wrong)
+    r = p.user("passwd", stdin="%s\n5678\n5678\n" % PIN, check=False)
+    expect(r.returncode == 0, "passwd changes the PIN", r.stderr)
+    expect(all(works("5678").values()) and not any(works(PIN).values()), "the new one counts everywhere, the old one nowhere",
+           [works("5678"), works(PIN)])
+    expect(p.account_accepts(p.code), "the code still is the emergency login")
+    r = p.root("passwd %s" % USER, stdin="9999\n9999\n9999\n", check=False)
+    expect(r.returncode != 0 and p.pam("login", "5678")[0][0] == 0, "root cannot set a PIN without the present one", r.stderr)
+    p.lock()
+    p.unlock("5678")
+
+
+LARGE = ["printf 'QT_FONT_DPI=135\n' >> /etc/environment",
+         "runuser -u phone -- kwriteconfig6 --file /home/phone/.config/kdeglobals --group General --key font 'Noto Sans,14,-1,5,50,0,0,0,0,0'"]
+
+
+@case("L1-large-font", "With a large font nothing is cut off: message on the lock screen, prompt, code prompt, page for the new PIN",
+      ["message-too-wide"], ["de_DE", "en_US"], seconds=100)
+def large_font(bench):
+    p = bench.unlocked_phone(prepare=LARGE)
+    create(p)
+    job = p.start(GET)
+    p.wait_prompt()
+    p.screenshot("prompt")
+    p.expect_fits()
+    p.hardware("finger match")
+    ok(job, "the finger approves", 5)
+    p.hardware("tee off")
+    p.reboot()
+    p.open_keypad(letters=True)
+    if not p.letters():
+        p.enter_pin(PIN)
+    wait_until(p.letters, 12, 0.2, "the lock screen asks for the code")
+    p.screenshot("lock-screen")
+    p.expect_fits("kscreenlocker_greet")
+    p.unlock_with_code()
+    p.field(p.words("new-pin"), 10)
+    p.screenshot("new-pin")
+    p.expect_fits()
+    p.tap_button(p.words("later"))
+    p.start(GET)
+    p.field(p.words("recovery"), 5)
+    p.screenshot("prompt-code")
+    p.expect_fits()

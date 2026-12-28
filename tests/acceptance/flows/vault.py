@@ -400,7 +400,9 @@ def new_image(bench):
         fresh.root("rm -rf /home/phone; echo phone:97531 | chpasswd")
         subprocess.run(["docker", "exec", "-i", fresh.name, "tar", "-C", "/", "-x"], input=archive.stdout, check=True)
     fresh.forget_everything(put)
-    expect(fresh.root("grep ^phone: /etc/shadow").stdout.split(":")[1] == login.split(":")[1], "the code is the emergency login again")
+    # keyholdd is ready before it has looked through the accounts
+    wait_until(lambda: fresh.root("grep ^phone: /etc/shadow").stdout.split(":")[1] == login.split(":")[1], 3, 0.05,
+               "the code is the emergency login again")
     fresh.start_session()
     answers = fresh.pam("login", "97531", PIN)
     expect(answers[0][0] != 0 and answers[1][0] == 0, "the PIN is the one from before, not the one of the installer", answers)

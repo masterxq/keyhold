@@ -52,8 +52,9 @@ Window {
         color: "black"
         opacity: 0.6 * root.shown
 
-        TapHandler {
-            onTapped: root.agent.cancel()
+        MouseArea {
+            anchors.fill: parent
+            onClicked: root.agent.cancel()
         }
     }
 
@@ -81,7 +82,10 @@ Window {
             color: parent.color
         }
 
-        TapHandler {}
+        // a tap beside a button is not one beside the card
+        MouseArea {
+            anchors.fill: parent
+        }
 
         Flickable {
             anchors.fill: parent

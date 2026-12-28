@@ -102,7 +102,7 @@ class Phone:
         for command in prepare:
             self.root(command)
         if packages:
-            self.root("DEBIAN_FRONTEND=noninteractive dpkg -i /debs/*.deb && systemctl daemon-reload", timeout=120)
+            self.root("DEBIAN_FRONTEND=noninteractive dpkg --force-unsafe-io -i /debs/*.deb && systemctl daemon-reload", timeout=120)
         for command in install:
             self.root(command)
         return self

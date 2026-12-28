@@ -1,0 +1,61 @@
+cmake_minimum_required(VERSION 3.20)
+project(keyhold LANGUAGES C CXX VERSION 0.1.0)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+include(GNUInstallDirs)
+find_package(PkgConfig REQUIRED)
+find_package(Threads REQUIRED)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core DBus)
+pkg_check_modules(SODIUM REQUIRED IMPORTED_TARGET libsodium>=1.0.18)
+pkg_check_modules(SYSTEMD REQUIRED IMPORTED_TARGET libsystemd)
+find_library(PAM_LIBRARY pam REQUIRED)
+
+add_compile_options(-Wall -Wextra)
+add_compile_definitions(KEYHOLD_VERSION="${PROJECT_VERSION}")
+
+# secrets, crypto and messages, shared by all processes
+add_library(keyholdcommon STATIC src/common/secret.cpp src/common/crypto.cpp src/common/code.cpp src/common/wire.cpp
+            src/common/channel.cpp)
+target_include_directories(keyholdcommon PUBLIC src/common)
+target_link_libraries(keyholdcommon PUBLIC PkgConfig::SODIUM PkgConfig::SYSTEMD)
+
+# what a backend is made of
+add_library(keyholdbackend STATIC src/backend/server.cpp src/backend/failures.cpp)
+target_include_directories(keyholdbackend PUBLIC src/backend)
+target_link_libraries(keyholdbackend PUBLIC keyholdcommon Threads::Threads)
+
+add_library(keyholdclient STATIC src/backend/client.cpp)
+target_include_directories(keyholdclient PUBLIC src/backend)
+target_link_libraries(keyholdclient PUBLIC keyholdcommon)
+
+add_executable(keyhold-software src/backend/software-main.cpp src/backend/software.cpp)
+target_link_libraries(keyhold-software PRIVATE keyholdbackend)
+install(TARGETS keyhold-software DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/keyhold)
+
+# the Android logic over exchangeable devices
+add_library(keyholdtee STATIC src/tee/teebackend.cpp)
+target_include_directories(keyholdtee PUBLIC src/tee)
+target_link_libraries(keyholdtee PUBLIC keyholdbackend)
+
+enable_testing()
+option(BUILD_TESTING "Build the simulator and the tests" ON)
+if(BUILD_TESTING)
+    # never installed
+    add_executable(keyhold-simulator src/simulator/main.cpp src/simulator/simulator.cpp)
+    target_link_libraries(keyhold-simulator PRIVATE keyholdtee)
+
+    add_executable(common-test tests/common-test.cpp)
+    target_link_libraries(common-test PRIVATE keyholdbackend)
+    add_test(NAME common COMMAND common-test)
+
+    add_executable(conformance tests/conformance.cpp)
+    target_link_libraries(conformance PRIVATE keyholdclient)
+    add_test(NAME conformance-software COMMAND ${CMAKE_SOURCE_DIR}/tests/conformance.sh $<TARGET_FILE:conformance>
+             $<TARGET_FILE:keyhold-software>)
+    add_test(NAME conformance-simulator COMMAND ${CMAKE_SOURCE_DIR}/tests/conformance.sh $<TARGET_FILE:conformance>
+             $<TARGET_FILE:keyhold-simulator>)
+endif()

@@ -27,6 +27,17 @@ def keyholdctl(*arguments, **options):
     return result.stdout
 
 
+def main_pid():
+    """Never the 0 systemd says between two starts: kill -9 0 would end this test."""
+    pids = ["0"]
+
+    def running():
+        pids.append(run("systemctl", "show", "-P", "MainPID", "keyhold.service").stdout.strip())
+        return pids[-1] != "0"
+    wait_for(running, 10, "keyhold.service does not run")
+    return pids[-1]
+
+
 def shadow():
     with open("/etc/shadow") as file:
         return next(line.split(":")[1] for line in file if line.startswith("user:"))
@@ -87,7 +98,7 @@ print("ok     application key")
 pid = run("systemctl", "show", "-P", "MainPID", "keyhold.service").stdout.strip()
 for action in (["systemctl", "restart", "keyhold.service"], ["kill", "-9"]):
     if action[0] == "kill":
-        action.append(run("systemctl", "show", "-P", "MainPID", "keyhold.service").stdout.strip())
+        action.append(main_pid())
     run(*action)
 
     def back():
@@ -127,7 +138,7 @@ trouble = [line for line in log.splitlines() if "ermission" in line or "denied" 
 check(not trouble, "\n".join(trouble))
 # a crash with a login on its way
 for _ in range(3):
-    victim = run("systemctl", "show", "-P", "MainPID", "keyhold.service").stdout.strip()
+    victim = main_pid()
     process = subprocess.Popen(["sh", "-c", f"sleep 0.05; kill -9 {victim}"])
     equal(login("2222"), 0)
     process.wait()
@@ -148,7 +159,7 @@ with open("/etc/pam.d/common-auth") as file:
 equal((login("2222"), login(code)), (7, 0))
 check(os.path.exists("/var/lib/keyhold/1000.json"), "purging does not throw away keys")
 print("ok     removal: only the code logs in")
-run("sh", "-c", "dpkg -i /out/*.deb")
+run("sh", "-c", "dpkg -i /out/keyhold_*.deb")
 equal((login("2222"), login(code)), (0, 0))
 print("ok     installed again")
 run("apt-get", "remove", "-y", "keyhold")

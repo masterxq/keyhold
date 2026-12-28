@@ -3,13 +3,13 @@ Section: utils
 Priority: optional
 Maintainer: masterxq <masterxq@users.noreply.github.com>
 Build-Depends: debhelper-compat (= 13), cmake, pkgconf, qt6-base-dev, libsodium-dev (>= 1.0.18), libpam0g-dev,
- libsystemd-dev
+ libsystemd-dev, libcrypt-dev, gettext
 Standards-Version: 4.7.0
 Rules-Requires-Root: no
 
 Package: keyhold
 Architecture: any
-Depends: ${shlibs:Depends}, ${misc:Depends}, libpam-modules
+Depends: ${shlibs:Depends}, ${misc:Depends}, libpam-modules, libpam-runtime (>= 1.1.3-2)
 Description: wallet password and application keys released by the PIN of the account
  Opens the KDE wallet with the first unlock after boot, and gives applications
  keys that are released only after a fresh fingerprint or PIN, protected by the

@@ -1,21 +1,35 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The installed package under systemd; see package.sh."""
+import json
 import os
 import subprocess
 import sys
 import time
 
-import harness
-from harness import APPS, HERE, PIN, WALLET, Agent, Process, check, equal, error, install, wait_for, write_entry
+from harness import APPS, HERE, PIN, WALLET, Agent, Process, check, equal, error, install, wait_for
 
 
 def run(*command, **options):
     return subprocess.run(command, capture_output=True, text=True, check=options.pop("check", True), **options)
 
 
-def login(pin, program="/usr/bin/testgreeter"):
-    return int(run(program, f"{HERE}/pam.py", "login-test", "user", input=pin, user=1000, group=1000, extra_groups=[],
-                   cwd="/", env={"PATH": "/usr/bin:/bin"}).stdout.split()[0])
+def login(pin, program="/usr/bin/testgreeter", user=1000):
+    """With the stack of the system, as sudo and the lock screen have it."""
+    result = json.loads(run(program, f"{HERE}/pam.py", "login-test", "user", input=pin, user=user, group=user, extra_groups=[],
+                            cwd="/", env={"PATH": "/usr/bin:/bin"}).stdout)
+    equal(len(result["questions"]), 1, "questions")
+    return result["result"]
+
+
+def keyholdctl(*arguments, **options):
+    result = run("keyholdctl", *arguments, user=1000, group=1000, extra_groups=[], cwd="/", check=False, **options)
+    equal(result.returncode, 0, result.stderr)
+    return result.stdout
+
+
+def shadow():
+    with open("/etc/shadow") as file:
+        return next(line.split(":")[1] for line in file if line.startswith("user:"))
 
 
 run("useradd", "-m", "-u", "1000", "user")
@@ -23,10 +37,13 @@ run("chpasswd", input=f"user:{PIN}\n")
 install("testapp", "org.test.app")
 for name in ("testagent", "testwallet", "testgreeter", "noentry"):
     install(name)
-module = run("sh", "-c", "ls /usr/lib/*/security/pam_keyhold.so").stdout.strip()
 with open("/etc/pam.d/login-test", "w") as file:
-    file.write("auth [success=1 default=ignore] pam_unix.so\nauth requisite pam_deny.so\n"
-               f"auth optional {os.path.basename(module)}\nauth required pam_permit.so\n")
+    file.write("@include common-auth\n@include common-password\n")
+with open("/etc/pam.d/common-auth") as file:
+    lines = [line.split() for line in file if line.strip() and line[0] != "#"]
+order = [next(word for word in line if word.startswith("pam_")) + (" prepare" if "prepare" in line else "") for line in lines]
+equal(order, ["pam_keyhold.so", "pam_unix.so", "pam_deny.so", "pam_permit.so", "pam_exec.so", "pam_keyhold.so prepare"])
+print("ok     pam-auth-update")
 os.makedirs("/etc/keyhold", exist_ok=True)
 with open("/etc/keyhold/keyhold.conf", "w") as file:
     file.write("Agents=/usr/bin/testagent\nWallets=/usr/bin/testwallet\nUnlockers=/usr/bin/testgreeter\n")
@@ -36,11 +53,27 @@ run("systemctl", "restart", "keyhold.service")
 equal(oct(os.stat("/run/keyhold/backend").st_mode & 0o777), "0o700")
 wallet = Process("/usr/bin/testwallet")
 number = wallet.begin(WALLET, "GetPassword")
+password = wallet.key(number)
+equal((login(PIN), login("9999")), (0, 7))
+run("cp", "-p", "/etc/shadow", "/var/backups/shadow.bak")
+old = shadow()
+output = keyholdctl("set-up", input=f"{PIN}\n\n")
+code = next(line.strip() for line in output.splitlines() if line.startswith("    "))
+check(shadow() != old and shadow().startswith("$y$"))
+with open("/var/backups/shadow.bak") as file:
+    check(old not in file.read(), "the PIN stays in the backup")
+equal((login(PIN), login("9999"), login(code), login(PIN, sys.executable, 0)), (0, 7, 0, 0))
+run("systemctl", "stop", "keyhold.service")
+run("systemctl", "reset-failed", "keyhold.service", check=False)
+run("sh", "-c", "systemctl clean --what=fdstore keyhold.service || true")
+wallet.close()
+wallet = Process("/usr/bin/testwallet")
+number = wallet.begin(WALLET, "GetPassword")
 time.sleep(0.5)
 check(not wallet.done(number))
 equal(login(PIN), 0)
-password = wallet.key(number)
-print("ok     first unlock")
+equal(wallet.key(number), password)
+print("ok     set-up and first unlock")
 
 agent, app = Agent(), Process("/usr/bin/testapp")
 number = app.begin_key("CreateKey")
@@ -72,8 +105,7 @@ number = wallet.begin(WALLET, "GetPassword")
 equal(wallet.key(number), password)
 print("ok     started by the unlock socket")
 
-result = run("keyholdctl", "change-pin", input=f"{PIN}\n2222\n2222\n", user=1000, group=1000, extra_groups=[], cwd="/", check=False)
-equal(result.returncode, 0, result.stderr)
+keyholdctl("change-pin", input=f"{PIN}\n2222\n2222\n")
 equal((login(PIN), login("2222")), (7, 0))
 equal(oct(os.stat("/etc/shadow").st_mode & 0o777), "0o640")
 agent.close()
@@ -87,12 +119,39 @@ for unit in ("keyhold.service", "keyhold-software.service", "keyhold-account@.se
     score = run("systemd-analyze", "security", "--no-pager", unit, check=False).stdout.strip().splitlines()[-1]
     print("      ", score.encode("ascii", "ignore").decode().strip())
 log = run("journalctl", "-b", "--no-pager", "-o", "cat", "-u", "keyhold*").stdout
-for secret in (password, "2222\n", PIN + "\n"):
+for secret in (password, "2222\n", PIN + "\n", code):
     check(secret not in log, "a secret is in the journal")
 failed = run("systemctl", "--failed", "--no-legend", "--plain").stdout
 check("keyhold" not in failed, failed)
 trouble = [line for line in log.splitlines() if "ermission" in line or "denied" in line or "Cannot" in line or "cannot" in line]
 check(not trouble, "\n".join(trouble))
-run("dpkg", "--purge", "keyhold")
+# a crash with a login on its way
+for _ in range(3):
+    victim = run("systemctl", "show", "-P", "MainPID", "keyhold.service").stdout.strip()
+    process = subprocess.Popen(["sh", "-c", f"sleep 0.05; kill -9 {victim}"])
+    equal(login("2222"), 0)
+    process.wait()
+print("ok     login during a crash")
+
+# another process of the update: the module is gone, its lines are not
+module = run("sh", "-c", "ls /usr/lib/*/security/pam_keyhold.so").stdout.strip()
+os.rename(module, module + ".away")
+equal((login("2222"), login(code)), (7, 0))
+os.rename(module + ".away", module)
+equal(login("2222"), 0)
+print("ok     module missing")
+
+result = run("apt-get", "purge", "-y", "keyhold")
+check('PIN of the account "user" stops working' in result.stderr + result.stdout, result.stderr)
+with open("/etc/pam.d/common-auth") as file:
+    check("keyhold" not in file.read())
+equal((login("2222"), login(code)), (7, 0))
 check(os.path.exists("/var/lib/keyhold/1000.json"), "purging does not throw away keys")
-print("ok     removal")
+print("ok     removal: only the code logs in")
+run("sh", "-c", "dpkg -i /out/*.deb")
+equal((login("2222"), login(code)), (0, 0))
+print("ok     installed again")
+run("apt-get", "remove", "-y", "keyhold")
+run("passwd", "user", input="ordinary-1\nordinary-1\n")
+equal((login("ordinary-1"), login(code)), (0, 7))
+print("ok     removed, with an ordinary password")

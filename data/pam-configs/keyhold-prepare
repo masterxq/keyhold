@@ -1,0 +1,6 @@
+Name: Offer the set-up of keyhold after a login
+Default: yes
+Priority: 0
+Auth-Type: Additional
+Auth:
+	optional	pam_keyhold.so prepare

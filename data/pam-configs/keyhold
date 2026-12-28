@@ -1,0 +1,9 @@
+Name: PIN of accounts that are set up with keyhold
+Default: yes
+Priority: 260
+Auth-Type: Primary
+Auth:
+	[success=end auth_err=die maxtries=die default=ignore]	pam_keyhold.so
+Password-Type: Primary
+Password:
+	[success=end auth_err=die maxtries=die authtok_err=die default=ignore]	pam_keyhold.so

@@ -20,5 +20,8 @@ for _ in $(seq 100); do
 	case $state in running | degraded) break ;; esac
 	sleep 0.1
 done
+# a module behind the password check that wants the password too, as the ones of a finger sensor or a wallet do
+docker exec "$container" sh -c 'printf "Name: test\nDefault: yes\nPriority: 128\nAuth-Type: Additional\nAuth:\n\toptional\tpam_exec.so quiet expose_authtok /usr/bin/tee /tmp/seen\n" > /usr/share/pam-configs/test
+	mkdir -p /var/backups'
 docker exec "$container" sh -c 'dpkg -i /out/*.deb > /tmp/dpkg.log 2>&1 || { cat /tmp/dpkg.log; exit 1; }'
 docker exec "$container" python3 -B /src/tests/system/installed.py

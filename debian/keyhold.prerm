@@ -1,0 +1,19 @@
+#!/bin/sh
+set -e
+if [ "$1" = remove ]; then
+	for mark in /var/lib/keyhold/accounts/*; do
+		[ -e "$mark" ] || continue
+		user=$(getent passwd "${mark##*/}" | cut -d: -f1)
+		[ -n "$user" ] || continue
+		cat >&2 <<-EOF
+
+			*** The PIN of the account "$user" stops working with the removal of keyhold.
+			*** Only its RECOVERY CODE logs in from now on, typed as printed: ABCD-EFGH-JKMN
+			*** For an ordinary password run as root:  passwd $user
+			*** The wallet and the keys stay in /var/lib/keyhold for keyholdctl recover, and for another installation.
+
+		EOF
+	done
+	pam-auth-update --package --remove keyhold keyhold-prepare
+fi
+#DEBHELPER#

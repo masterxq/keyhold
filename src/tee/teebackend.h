@@ -10,6 +10,7 @@
 namespace keyhold::tee
 {
 using backend::Status;
+struct Credential;
 
 /// The Android way of releasing a secret: Keymaster holds a key that decrypts only with a token for that very
 /// operation, made by Gatekeeper for the PIN or by the finger sensor. The devices share the secret that authenticates
@@ -26,6 +27,9 @@ public:
 
 private:
     friend class TeeOperation;
+    /// Tells a wrong PIN from a Gatekeeper that forgot its key.
+    backend::Outcome explain(const Credential &credential, const GkAnswer &answer);
+
     Keymaster &m_keymaster;
     Gatekeeper &m_gatekeeper;
     FingerSensor &m_finger;

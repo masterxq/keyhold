@@ -68,6 +68,7 @@ Simulator::Simulator(std::string stateDirectory)
     , m_failures(stateDirectory.empty() ? std::string() : stateDirectory + "/simulator-failures")
     , m_event(eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK))
     , m_rootKey(Secret::random(32))
+    , m_passwordKey(Secret::random(32))
     , m_tokenKey(Secret::random(32))
 {
     load();
@@ -85,6 +86,13 @@ void Simulator::load()
     if (!state || state->get(Tag::Payload).size() != 32)
         return;
     m_rootKey = Secret(state->get(Tag::Payload));
+    m_passwordKey = Secret(state->get(Tag::Pin));
+    const Bytes records = state->bytes(Tag::Credential);
+    for (size_t at = 0; at + 12 <= records.size(); at += 12) {
+        uint32_t user;
+        memcpy(&user, &records[at], sizeof user);
+        m_records[user] = load64(records, at + 4);
+    }
     m_patchLevel = state->number(Tag::Passes).value_or(1);
     const Bytes fingers = state->bytes(Tag::FingerList);
     m_fingers.resize(fingers.size() / 4);
@@ -99,8 +107,17 @@ void Simulator::save() const
         return;
     const auto *fingers = reinterpret_cast<const uint8_t *>(m_fingers.data());
     const auto *id = reinterpret_cast<const uint8_t *>(&m_authenticatorId);
+    Bytes records;
+    for (const auto &[user, secureId] : m_records) {
+        const auto *first = reinterpret_cast<const uint8_t *>(&user);
+        const auto *second = reinterpret_cast<const uint8_t *>(&secureId);
+        records.insert(records.end(), first, first + 4);
+        records.insert(records.end(), second, second + 8);
+    }
     Message state;
     state.add(Tag::Payload, m_rootKey)
+        .add(Tag::Pin, m_passwordKey)
+        .add(Tag::Credential, records)
         .add(Tag::Passes, m_patchLevel)
         .add(Tag::FingerList, View(fingers, m_fingers.size() * 4))
         .add(Tag::Handle, View(id, 8));
@@ -255,7 +272,7 @@ Bytes Simulator::handleFor(uint64_t secureUserId, View password) const
     handle[0] = 2;
     memcpy(&handle[1], &secureUserId, 8);
     memcpy(&handle[17], &salt, 8);
-    const Bytes signature = mac(m_rootKey, handle, password);
+    const Bytes signature = mac(m_passwordKey, handle, password);
     handle.insert(handle.end(), signature.begin(), signature.end());
     handle.push_back(1);
     return handle;
@@ -266,18 +283,22 @@ uint64_t Simulator::secureUserId(View handle)
     return handle.size() == HandleSize ? load64(handle, 1) : 0;
 }
 
-GkAnswer Simulator::check(Lock &lock, View handle, View password)
+GkAnswer Simulator::check(Lock &lock, uint32_t user, View handle, View password)
 {
     if (fault(lock, "verify"))
         return {GkAnswer::NoAnswer};
     if (handle.size() != HandleSize)
         return {GkAnswer::Wrong};
+    // without its record Gatekeeper fails before it looks at the password
+    const auto record = m_records.find(user);
+    if (record == m_records.end() || record->second != load64(handle, 1))
+        return {GkAnswer::NoAnswer};
     const View id = handle.subspan(1, 8);
     m_failures.setClockOffset(m_clock);
     if (const uint32_t seconds = m_failures.wait(id))
         return {GkAnswer::Retry, seconds * 1000};
     m_failures.attempt(id);
-    const Bytes signature = mac(m_rootKey, handle.first(HandleSigned), password);
+    const Bytes signature = mac(m_passwordKey, handle.first(HandleSigned), password);
     if (sodium_memcmp(signature.data(), &handle[HandleSigned], signature.size()) != 0) {
         const uint32_t seconds = m_failures.wait(id);
         return seconds ? GkAnswer{GkAnswer::Retry, seconds * 1000} : GkAnswer{GkAnswer::Wrong};
@@ -286,26 +307,29 @@ GkAnswer Simulator::check(Lock &lock, View handle, View password)
     return {};
 }
 
-GkAnswer Simulator::enroll(View oldHandle, View oldPassword, View password, Bytes &handle)
+GkAnswer Simulator::enroll(uint32_t user, View oldHandle, View oldPassword, View password, Bytes &handle)
 {
     Lock lock(m_mutex);
     if (fault(lock, "enroll"))
         return {GkAnswer::NoAnswer};
     uint64_t id = random64();
     if (!oldHandle.empty()) {
-        const GkAnswer answer = check(lock, oldHandle, oldPassword);
+        const GkAnswer answer = check(lock, user, oldHandle, oldPassword);
         if (answer.code != GkAnswer::Ok)
             return answer;
         id = load64(oldHandle, 1);
+    } else {
+        m_records[user] = id;
+        save();
     }
     handle = handleFor(id, password);
     return {};
 }
 
-GkAnswer Simulator::verify(uint64_t challenge, View handle, View password, Bytes &authToken)
+GkAnswer Simulator::verify(uint32_t user, uint64_t challenge, View handle, View password, Bytes &authToken)
 {
     Lock lock(m_mutex);
-    const GkAnswer answer = check(lock, handle, password);
+    const GkAnswer answer = check(lock, user, handle, password);
     if (answer.code == GkAnswer::Ok)
         authToken = token(challenge, load64(handle, 1), 0, AuthType::Password);
     return answer;
@@ -452,7 +476,15 @@ std::string Simulator::command(const std::string &line)
         if (m_scanning)
             post(Event::Gone);
     } else if (verb == "wipe") {
-        m_rootKey = Secret::random(32);
+        // everything, or one of the parts
+        if (!what.empty() && what != "keymaster" && what != "gatekeeper" && what != "records")
+            return "error unknown";
+        if (what.empty() || what == "keymaster")
+            m_rootKey = Secret::random(32);
+        if (what.empty() || what == "gatekeeper")
+            m_passwordKey = Secret::random(32);
+        if (what.empty() || what == "records")
+            m_records.clear();
         save();
     } else if (verb == "update") {
         ++m_patchLevel;

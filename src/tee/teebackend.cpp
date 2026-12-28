@@ -18,6 +18,9 @@ namespace
 {
 constexpr size_t NonceSize = crypto_aead_aes256gcm_NPUBBYTES;
 constexpr size_t TagSize = crypto_aead_aes256gcm_ABYTES;
+// Gatekeeper users for enrolments. Other programs of the device may use fixed ones below, such as 0x4c53424b.
+constexpr uint32_t FirstUser = 0x60000000;
+constexpr uint32_t Users = 0x0fffffff;
 
 Status statusOf(KmError error)
 {
@@ -53,6 +56,34 @@ Outcome outcomeOf(const GkAnswer &answer)
 }
 }
 
+/// The PIN enrolment. Beside the handle of the PIN it has one of a text that is no secret. When Gatekeeper refuses a PIN
+/// and that text as well, it is not the PIN that is wrong: the password key is gone, and with it every enrolment.
+struct Credential {
+    uint32_t user = 0;
+    Bytes handle;
+    Bytes probe;
+
+    static std::optional<Credential> parse(View data)
+    {
+        const auto message = Message::parse(data);
+        if (!message || !message->find(Tag::Handle))
+            return {};
+        return Credential{message->number(Tag::User).value_or(0), message->bytes(Tag::Handle), message->bytes(Tag::Blob)};
+    }
+    Bytes pack() const
+    {
+        Message message;
+        message.add(Tag::User, user).add(Tag::Handle, handle).add(Tag::Blob, probe);
+        return wire::pack(message);
+    }
+};
+
+const Secret &probeText()
+{
+    static const Secret text(view("keyhold"));
+    return text;
+}
+
 class TeeOperation : public backend::Operation
 {
 public:
@@ -75,8 +106,11 @@ public:
     {
         if (m_forFinger || !m_handle)
             return {Status::Invalid};
+        const auto parsed = Credential::parse(credential);
+        if (!parsed)
+            return {Status::Lost};
         // the handle of the operation is the challenge, which ties the token to it
-        return outcomeOf(m_backend.m_gatekeeper.verify(m_handle, credential, pin, m_token));
+        return m_backend.explain(*parsed, m_backend.m_gatekeeper.verify(parsed->user, m_handle, parsed->handle, pin, m_token));
     }
 
     Status startFinger() override
@@ -164,7 +198,40 @@ backend::Capabilities TeeBackend::capabilities()
 
 Outcome TeeBackend::enrollPin(const Secret &pin, View oldCredential, const Secret *oldPin, Bytes &credential)
 {
-    return outcomeOf(m_gatekeeper.enroll(oldPin ? oldCredential : View(), oldPin ? View(*oldPin) : View(), pin, credential));
+    Credential result;
+    if (oldPin) {
+        const auto old = Credential::parse(oldCredential);
+        if (!old)
+            return {Status::Lost};
+        result = *old;
+        const Outcome outcome = explain(*old, m_gatekeeper.enroll(old->user, old->handle, *oldPin, pin, result.handle));
+        if (outcome.status != Status::Ok)
+            return outcome;
+    } else {
+        // Users nobody has: neither Android, whose records are in the same storage, nor an earlier enrolment of ours,
+        // which stays good until keyholdd has stored this one. The odd one beside it is for the probe.
+        result.user = FirstUser + 2 * randombytes_uniform(Users);
+        const Outcome outcome = outcomeOf(m_gatekeeper.enroll(result.user, {}, {}, pin, result.handle));
+        if (outcome.status != Status::Ok)
+            return outcome;
+        if (m_gatekeeper.enroll(result.user + 1, {}, {}, probeText(), result.probe).code != GkAnswer::Ok)
+            return {Status::Unavailable};
+    }
+    credential = result.pack();
+    return {};
+}
+
+Outcome TeeBackend::explain(const Credential &credential, const GkAnswer &answer)
+{
+    const Outcome outcome = outcomeOf(answer);
+    if (outcome.status == Status::Ok || outcome.status == Status::Unavailable)
+        return outcome;
+    Bytes token;
+    const GkAnswer probe = m_gatekeeper.verify(credential.user + 1, 0, credential.probe, probeText(), token);
+    // only a clear refusal counts; it goes on refusing, with waiting times at some point
+    if (probe.code == GkAnswer::Wrong || probe.code == GkAnswer::Retry)
+        return {Status::Lost};
+    return outcome;
 }
 
 Status TeeBackend::seal(Method method, View credential, const Secret &secret, Bytes &blob)
@@ -175,7 +242,8 @@ Status TeeBackend::seal(Method method, View credential, const Secret &secret, By
     import.key = Secret::random(crypto_aead_aes256gcm_KEYBYTES);
     if (method == Method::Pin) {
         import.authType = AuthType::Password;
-        import.secureUserId = m_gatekeeper.secureUserId(credential);
+        const auto parsed = Credential::parse(credential);
+        import.secureUserId = parsed ? m_gatekeeper.secureUserId(parsed->handle) : 0;
         if (!import.secureUserId)
             return Status::Invalid;
     } else {

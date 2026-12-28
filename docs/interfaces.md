@@ -78,7 +78,7 @@ listed in the configuration (`Agents=`) may register, one agent per user; the la
 
 | Member | Meaning |
 |---|---|
-| `Begin(s prompt, a{sv} details) -> b` | true: shown. false: the application is not in the foreground, it gets `Denied`. Details: `app-id`, `app-name`, `icon`, `pid` (u), `action` (`create`, `get`, `delete`), `key`, `reason`, `method` (s: `pin`, or `code`, see the lock screen), `finger` (b), `finger-hint` (s, why not) |
+| `Begin(s prompt, a{sv} details) -> b` | true: shown. false: the application is not in the foreground, it gets `Denied`. Details: `app-id`, `app-name`, `icon`, `pid` (u), `action` (`create`, `get`, `delete`), `key`, `reason`, `method` (s: `pin`, or `code`: say that the recovery code is needed this time, and that a new PIN makes it easy again), `finger` (b), `finger-hint` (s, why not) |
 | `Update(s prompt, s state, a{sv} details)` | see states |
 | `End(s prompt, s result)` | `ok`, `cancelled`, `failed`; the prompt goes away |
 
@@ -91,24 +91,31 @@ When the application leaves the foreground the agent calls `CancelPrompt`. One p
 
 ## Login: `pam_keyhold.so`
 
-One line in front of `pam_unix`, which stays for accounts that are not set up and for the code when keyhold is gone:
+In front of `pam_unix`, which stays for accounts that are not set up and for the code when keyhold is gone:
 
     auth     [success=end ignore=ignore default=die] pam_keyhold.so
     password [success=end ignore=ignore default=die] pam_keyhold.so
 
+and behind the whole block, for accounts that are not set up yet, so that the page with the code need not ask for the PIN:
+
+    auth     optional pam_keyhold.so prepare
+
+Whether an account is set up is told by a file anyone may see, `/var/lib/keyhold/accounts/<uid>`.
+
 | Situation | Result | What the program shows |
 |---|---|---|
-| account not set up | ignore, `pam_unix` decides. keyhold hears of the PIN, for the set-up | as without keyhold |
+| account not set up | ignore without asking anything, `pam_unix` decides | as without keyhold |
 | PIN or code right | success | |
 | wrong | `PAM_AUTH_ERR`, with the usual delay of 2 s | as usual |
 | locked out | `PAM_MAXTRIES` | a message with the seconds |
-| backend or keyhold silent | `PAM_AUTHINFO_UNAVAIL` | "The PIN cannot be checked right now. Enter the recovery code." |
-| keyhold silent, and the text has the form of a code | ignore, `pam_unix` checks it, in the way it is printed | |
+| backend or keyhold silent | ignore: `pam_unix` checks the text, a code in the way it is printed | "The PIN cannot be checked right now. Enter the recovery code." |
 | login from another machine (`PAM_RHOST`) | only a code goes on to `pam_unix`, everything else is wrong | nobody on the network can try PINs or use up tries |
 
+- It never answers `PAM_AUTHINFO_UNAVAIL`: after that the lock screen of KDE takes no more input.
+- `PAM_AUTHTOK` is left for the modules behind it, so none of them asks again.
 - It waits 5 s for a sign of keyholdd, so a restart after a crash loses no PIN, and 20 s for the result.
 - keyholdd takes PINs from root and from the lock screens in the configuration (`Unlockers=`); other programs of the user get
-  "silent".
+  no answer from it.
 - Only a text that is a well-formed code (12 characters, right check character) is ever tried as a code, so a wrong PIN costs
   no slow hash.
 - **A code at the login** opens the wallet at once. While the backend is silent it keeps unlocking, the prompt of an
@@ -182,11 +189,11 @@ in use, everything moves there at the next PIN.
 
 Code: 12 characters in three groups, `ABCD-EFGH-JKMN`, 32 character alphabet without I, L, O, U (typed ones count as 1, 1, 0
 and as an error), the last one a check character that finds every single wrong character and every swap: 55 random bits.
-Argon2id (256 MiB) turns it into a key pair; only the public part is stored. Every recoverable secret is also sealed to it.
+Argon2id (64 MiB, 16 passes) turns it into a key pair; only the public part is stored. Every recoverable secret is also sealed to it.
 `/etc/shadow` holds yescrypt of the code as printed, with raised cost. The PIN hash it replaces also goes from `/etc/shadow-`
 and `/var/backups`.
 
 The store format is documented ([store.md](store.md)), and `keyholdctl recover` needs only the code and a copy of the store.
 
 Order of the set-up, so that a crash anywhere leaves a login with the PIN or with the code: the store with everything new and
-the finished hash; then `/etc/shadow`; then the mark that it is done. A start of keyholdd completes what is missing.
+the finished hash; then the file that marks the account; then `/etc/shadow`. A start of keyholdd completes what is missing.

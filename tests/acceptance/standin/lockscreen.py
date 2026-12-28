@@ -78,12 +78,12 @@ if "no-forgot-link" not in MISTAKE:
         anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 70 }
         z: 10
         palette.windowText: "white"
-        visible: root.lockScreenState.lockedOut > 0 && !root.lockScreenState.codeWanted
+        visible: LOCKEDOUT !root.lockScreenState.codeWanted
         flat: true
         text: root.lockScreenState.german ? "PIN vergessen?" : "Forgot PIN?"
         onClicked: root.lockScreenState.codeWanted = true
     }
-""" + text[end:]
+""".replace("LOCKEDOUT", "root.lockScreenState.lockedOut > 0 &&" if "forgot-link-late" in MISTAKE else "") + text[end:]
 open(KEYPAD, "w").write(text)
 BAR = os.path.join(os.path.dirname(PATH), "PasswordBar.qml")
 text = open(BAR).read()

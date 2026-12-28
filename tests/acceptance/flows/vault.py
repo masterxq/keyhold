@@ -500,6 +500,20 @@ def everywhere(bench):
     p.unlock("5678")
 
 
+@case("F3-fast-keys", "Keys that come faster than the screen is drawn are all taken, also right after a wrong PIN; Return waits its turn",
+      needs="ui", seconds=60, breaks={"last-key-only": "sed -i 's/root.lockScreenState.password = text;/root.lockScreenState.password += text.charAt(text.length - 1);/' "
+                                      "/usr/share/plasma/shells/org.kde.plasma.mobileshell/contents/lockscreen/PasswordBar.qml"})
+def fast_keys(bench):
+    p = bench.phone()
+    p.open_keypad()
+    p.call("text", "00001", 0)
+    p.call("key", "Return")
+    expect(p.lock_screen_says(p.words("wrong"), 8), "a wrong PIN is told")
+    p.call("text", PIN, 0)
+    p.call("key", "Return")
+    wait_until(lambda: not p.locked(), 8, 0.05, "the right PIN typed right after it unlocks")
+
+
 LARGE = ["runuser -u phone -- kwriteconfig6 --file /home/phone/.config/kdeglobals --group General --key font 'Noto Sans,14,-1,5,50,0,0,0,0,0'"]
 
 

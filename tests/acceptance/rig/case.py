@@ -11,17 +11,19 @@ CASES = {}
 
 
 class Case:
-    def __init__(self, function, name, flow, title, mistakes, languages, needs, seconds):
+    def __init__(self, function, name, flow, title, mistakes, languages, needs, seconds, breaks):
+        self.breaks = breaks
         self.function, self.name, self.flow, self.title = function, name, flow, title
         self.mistakes, self.languages, self.needs, self.seconds = mistakes, languages, needs, seconds
 
 
-def case(name, title, mistakes=(), languages=("en_US",), needs="", seconds=60):
+def case(name, title, mistakes=(), languages=("en_US",), needs="", seconds=60, breaks=None):
     """mistakes: wrong behaviours of the stand-ins with which the case has to fail.
     needs: "packages" for a case that only makes sense with the real packages, "standin-red" for one that the stand-ins
-    cannot fulfil because a part of the unmodified KDE is still in them."""
+    cannot fulfil because a part of the unmodified KDE is still in them, "ui" for one that looks at the real screens.
+    breaks: for those, name and shell command that breaks the installed parts, so that the case has to fail."""
     def add(function):
-        CASES[name] = Case(function, name, re.match(r"[A-Z]+\d*", name).group(), title, mistakes, languages, needs, seconds)
+        CASES[name] = Case(function, name, re.match(r"[A-Z]+\d*", name).group(), title, mistakes, languages, needs, seconds, breaks or {})
         return function
     return add
 
@@ -31,14 +33,14 @@ class Bench:
 
     def __init__(self, name, language, output, mistake=None):
         self.name, self.language, self.output, self.mistake = name, language, output, mistake
-        self.phones, self.notes = [], []
+        self.phones, self.notes, self.broken = [], [], None
 
     def phone(self, tag="a", prepare=(), keyhold=True, session=True, set_up=True, uid=None):
         phone_class = setup.KeyholdPhone if keyhold else Phone
         p = phone_class("%s-%s" % (self.name, tag), self.language, self.output)
         p.uid = uid or p.uid
         self.phones.append(p)
-        p.create([*prepare, *(setup.commands(self.mistake) if keyhold else ())])
+        p.create([*prepare, *(setup.commands(self.mistake) if keyhold else ()), *([self.broken] if self.broken else ())])
         if keyhold and set_up:
             p.set_up()
         if session:

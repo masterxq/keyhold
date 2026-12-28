@@ -204,7 +204,7 @@ class Agent(dbus.service.Object):
             page = "setup"
         elif status["code-known"] and (status["problem"] != "hardware" or MISTAKE == "page-while-silent") and MISTAKE != "no-new-pin-page":
             page = "restore" if MISTAKE == "code-twice" else "new-pin"
-        if page and page != self.opened:
+        if page and (page != self.opened or MISTAKE == "asks-for-ever"):
             subprocess.Popen([sys.executable, os.path.abspath(__file__), page])
         self.opened = page
 

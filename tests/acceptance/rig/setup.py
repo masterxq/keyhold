@@ -23,8 +23,8 @@ CODE = r"[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){2}"
 KEYBOARDS = ("kscreenlocker_greet", "plasma-keyboard", "keyloom")
 
 # How the user gets to a page. The stand-ins have a program for each.
-PAGES = {"change-pin": "plasma-open-settings kcm_users", "recovery": "plasma-open-settings kcm_keyhold",
-         "restore": "plasma-open-settings kcm_keyhold"}
+SETTINGS = "plasma-open-settings kcm_keyhold"
+ROWS = {"change-pin": "row-pin", "recovery": "row-code"}  # what to tap there
 
 SEND = """import socket, sys
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -44,7 +44,9 @@ WORDS = {
            "recovery": r"recovery code", "later": r"later|not now|skip|keep", "old-pin": r"current pin|old pin", "new-pin": r"^new pin",
            "again": r"(repeat|confirm).*pin", "wrong-code": r"not the right|wrong (recovery )?(key|code)|does not (match|fit)",
            "next": r"next|continue|confirm|done", "do-change": r"change( pin)?$|save|apply|ok$|set pin", "do-create": r"create|show|next|continue",
-           "do-restore": r"^restore", "unlock-once": r"(unlock|pin)"},
+           "do-restore": r"^restore", "unlock-once": r"(unlock|pin)",
+           "same-again": r"same pin once more", "not-same": r"not the same", "cannot-restore": r"cannot be restored", "give-up": r"^remove lost",
+           "row-pin": r"^change pin", "row-code": r"^recovery code"},
     "de": {"cancel": r"^abbrechen$", "wrong": r"falsche pin|pin (ist )?falsch", "not-recognised": r"nicht erkannt",
            "seconds": r"\b\d+\s*(s|sek|sekunden?)\b", "finger-or-pin": r"finger", "changed": r"finger.*(geändert|hinzugefügt|gelöscht)",
            "first-pin": r"(start|neustart|einschalten).*pin|pin.*(start|neustart|einschalten)", "sensor": r"(sensor|finger).*nicht verfügbar",
@@ -53,7 +55,9 @@ WORDS = {
            "recovery": r"wiederherstellungscode", "later": r"später|überspringen|behalten", "old-pin": r"(aktuelle|bisherige) pin",
            "new-pin": r"^neue pin$", "again": r"wiederholen|bestätigen", "wrong-code": r"nicht der richtige|falscher|passt nicht",
            "next": r"weiter|fertig|bestätigen", "do-change": r"ändern|speichern|anwenden|ok$|festlegen", "do-create": r"erstellen|anzeigen|weiter",
-           "do-restore": r"^wiederherstellen", "unlock-once": r"(entsperr|pin)"},
+           "do-restore": r"^wiederherstellen", "unlock-once": r"(entsperr|pin)",
+           "same-again": r"dieselbe pin noch einmal", "not-same": r"nicht dieselbe", "cannot-restore": r"nicht wiederherstellen", "give-up": r"^verlorene",
+           "row-pin": r"^pin ändern", "row-code": r"^wiederherstellungscode"},
 }
 
 
@@ -124,8 +128,10 @@ class KeyholdPhone(Phone):
 
     def expect_fits(self, app=None):
         """No text and no button reaches over the edge of the screen."""
-        for n in self.screen(app):
-            if n["rect"] and n["app"] not in ("plasmashell", "plasma-keyboard") and (n["name"] or n["text"]) and n["rect"][2] > 0 \
+        # of the shell only the prompt: its panels keep texts outside of the screen
+        nodes = [n for n in self.screen(app) if n["app"] != "plasmashell"] + (not app and self.prompt() or [])
+        for n in nodes:
+            if n["rect"] and n["app"] != "plasma-keyboard" and (n["name"] or n["text"]) and n["rect"][2] > 0 \
                     and n["role"] in ("label", "button", "push button", "password text", "text", "entry", "heading"):
                 x, y, w, h = n["rect"]
                 if x < 0 or y < 0 or x + w > WIDTH + 1 or y + h > HEIGHT + 1:
@@ -181,8 +187,19 @@ class KeyholdPhone(Phone):
         self.root("echo %s > %s" % (point, CRASH_FILE))
 
     def open_page(self, page):
-        command = PAGES[page] if "ui" not in STANDIN else "open-" + page
-        return self.start(command)
+        if "ui" in STANDIN:
+            return self.start("open-" + page)
+        job = self.start(SETTINGS)
+        row = self.words(ROWS[page])
+
+        def find():
+            return next((n for n in self.screen("plasma-settings") if row.search(n["name"]) and "button" in n["role"] and n["rect"][2] > 0), None)
+        wait_until(find, 15, 0.1, "the settings have a row for this")
+        self.pause(0.5)  # the page slides in
+        self.screenshot("SET-1")
+        self.tap_on(find()["rect"])
+        self.pause(0.5)
+        return job
 
     # ---- the prompt
     def prompt(self):
@@ -259,7 +276,9 @@ class KeyholdPhone(Phone):
     def type_into(self, pattern, text):
         self.tap_on(self.field(pattern)["rect"])
         self.pause(0.3)
-        self.call("text", text)
+        for _ in range(text.count("\b")):
+            self.call("key", "BackSpace")
+        self.call("text", text.replace("\b", ""))
 
     def says(self, pattern, seconds=3):
         """Something outside of the lock screen says so."""

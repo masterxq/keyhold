@@ -671,7 +671,9 @@ class Daemon(dbus.service.Object):
 
     @dbus.service.method(SETTINGS, out_signature="h", sender_keyword="sender")
     def BeginPreparedSetup(self, sender=None):
-        uid, _ = self.caller(sender)
+        uid, pid = self.caller(sender)
+        if "busctl" in open("/proc/%d/cmdline" % pid).read() and MISTAKE != "anybody-sets-up":
+            raise Error("Denied")  # not one of the programs for this
         if self.is_set_up(uid) or self.user(uid).pin is None:
             raise Error("Unavailable")
         return self.begin(uid, self.user(uid).pin)

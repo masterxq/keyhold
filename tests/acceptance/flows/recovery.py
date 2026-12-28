@@ -41,7 +41,7 @@ def page(bench):
     p = bench.unlocked_phone(set_up=False)
     code = code_on_screen(p)
     expect(p.says(p.words("write-down")), "the page says to write it down")
-    expect(not [n for n in p.screen() if n["role"] == "password text" and n["app"] not in ("kscreenlocker_greet", "plasmashell")],
+    expect(not [n for n in p.screen() if n["role"] == "password text" and n["app"] != "kscreenlocker_greet"],
            "the page does not ask for the PIN that was entered a moment ago")
     p.screenshot("SETUP-4")
     p.tap_button(p.words("next"))
@@ -56,22 +56,88 @@ def page(bench):
     no_code_on_screen(p, 5)
 
 
-@case("F17-wizard", "On a new phone the page with the code is part of setting it up", needs="packages", seconds=80, languages=BOTH)
-def wizard(bench):
-    p = bench.phone(set_up=False, session=False)
+def start_wizard(p):
     p.root("sed -i s/wizardRun=true/wizardRun=false/ /etc/xdg/plasmamobilerc /home/phone/.config/plasmamobilerc", check=False)
     p.start_session()
+
+
+def next_until(p, done, what):
+    """Goes through the first setup with its button for the next page."""
+    for _ in range(15):
+        if wait_until(done, 2, 0.1):
+            return
+        p.tap_button(p.words("next"))
+    raise AssertionError(what)
+
+
+def password_fields(p):
+    return [n["name"] for n in p.screen() if n["role"] == "password text" and n["app"] != "kscreenlocker_greet"]
+
+
+@case("F17-wizard", "On a new phone the page with the code is part of setting it up; the PIN entered a moment ago is not asked again",
+      needs="ui", seconds=80, languages=BOTH,
+      breaks={"wizard-not-listed": "sed -i 's, /usr/bin/plasma-mobile-initial-start,,' /usr/lib/keyhold/keyhold.conf; systemctl restart keyhold"})
+def wizard(bench):
+    p = bench.phone(set_up=False, session=False)
+    start_wizard(p)
     p.unlock()
     p.start("plasma-mobile-initial-start")
-    for _ in range(15):
+
+    def shown():
+        expect(not password_fields(p), "no page asks for the PIN again", password_fields(p))
         try:
-            code_on_screen(p, 2)
-            break
+            return code_on_screen(p, 0)
         except AssertionError:
-            p.tap_button(p.words("next"))
-    else:
-        raise AssertionError("setting up never shows the code")
+            return None
+    next_until(p, shown, "setting up never shows the code")
+    code = shown()
     expect(p.says(p.words("write-down")), "the page says to write it down")
+    p.screenshot("SETUP-3")
+    p.expect_fits()
+    p.tap_button(p.words("next"))
+    wait_until(lambda: p.status()["set-up"], 5, 0.2, "going on ends it")
+    expect(p.account_accepts(code), "the code is the emergency login")
+    time.sleep(1.5)
+    expect(code not in " ".join(p.texts()), "the code is gone from the screen")
+
+
+@case("F17-new-pin", "A phone without a PIN starts with the first setup: choose a PIN, repeat it, write down the code",
+      needs="ui", seconds=90, languages=BOTH,
+      breaks={"typo-unseen": "sed -i 's/field.text !== pin/false/' /usr/share/plasma/mobileinitialstart/io.github.masterxq.keyhold.initialstart/contents/ui/main.qml"})
+def new_pin(bench):
+    p = bench.phone(prepare=["passwd -d phone", "sed -i s/LockOnStart=true/LockOnStart=false/ /etc/xdg/kscreenlockerrc"], set_up=False, session=False)
+    start_wizard(p)
+    expect(not p.locked(), "nobody has to know a PIN to get in")
+    p.start("plasma-mobile-initial-start")
+    next_until(p, lambda: password_fields(p), "setting up never asks for a PIN")
+    p.screenshot("SETUP-1")
+    p.type_into(re.compile("."), NEW)
+    p.tap_button(p.words("next"))
+    wait_until(lambda: p.says(p.words("same-again"), 0), 5, 0.1, "the PIN is asked for a second time")
+    p.type_into(re.compile("."), "9999")
+    p.tap_button(p.words("next"))
+    expect(p.says(p.words("not-same")), "another PIN is told")
+    p.screenshot("SETUP-2")
+    p.type_into(re.compile("."), "\b" * 4 + NEW)
+    p.tap_button(p.words("next"))
+    code = code_on_screen(p)
+    p.screenshot("SETUP-3")
+    expect(not p.status()["set-up"], "nothing counts before the code was shown")
+    p.tap_button(p.words("next"))
+    wait_until(lambda: p.status()["set-up"], 5, 0.2, "going on ends it")
+    answers = p.pam("login", "9999", NEW)
+    expect(answers[0][0] != 0 and answers[1][0] == 0 and p.account_accepts(code), "PIN and code are the ones of the pages", answers)
+    p.lock()
+    p.unlock(NEW)
+
+
+@case("F17-only-listed", "A program that is not meant for it cannot take the code of a new account", ["anybody-sets-up"], seconds=60)
+def only_listed(bench):
+    p = bench.phone(set_up=False)
+    p.unlock()
+    r = p.user("busctl --system call io.github.masterxq.Keyhold1 /io/github/masterxq/Keyhold1 io.github.masterxq.Keyhold1.Settings "
+               "BeginPreparedSetup", check=False)
+    expect(r.returncode != 0 and not r.stdout.strip(), "the call is refused", r.stdout + r.stderr)
 
 
 @case("F17-interrupted", "The phone goes off while the code is shown: the page comes back with another one and says which counts",
@@ -152,7 +218,7 @@ def lock_out(p):
 def set_new_pin(p):
     """CODE-1: a new PIN after unlocking with the code."""
     p.field(p.words("new-pin"), 10)
-    expect(not [n for n in p.screen() if n["role"] in ("text", "entry", "password text") and n["app"] not in ("plasmashell", "kscreenlocker_greet")
+    expect(not [n for n in p.screen() if n["role"] in ("text", "entry", "password text") and n["app"] != "kscreenlocker_greet"
                 and (p.words("recovery").search(n["name"] + n["description"]) or p.words("old-pin").search(n["name"]))],
            "the page asks neither for the code again nor for the old PIN")
     p.screenshot("CODE-1")
@@ -165,11 +231,14 @@ def set_new_pin(p):
 
 
 @case("F19-forgotten", "PIN forgotten: from the lock screen to the code, and on the next page to a new PIN; everything stays",
-      ["no-forgot-link", "no-new-pin-page", "code-twice", "pin-change-forgets-keys", "lockout-stays"], BOTH, seconds=120)
+      ["no-forgot-link", "forgot-link-late", "no-new-pin-page", "code-twice", "pin-change-forgets-keys", "lockout-stays"], BOTH, seconds=120)
 def forgotten(bench):
     p = bench.unlocked_phone()
     key = create(p)
     p.lock()
+    p.open_keypad()
+    expect(p.lock_screen_says(p.words("forgotten"), 3), "the way out is there from the first look at the keypad on")
+    p.screenshot("LOCK-1")
     lock_out(p)
     p.screenshot("LOCK-3")
     p.tap_button(p.words("forgotten"))
@@ -294,3 +363,59 @@ def offline(bench):
     codes = [body + c for c in "0123456789ABCDEFGHJKMNPQRSTVWXYZ"]
     bad = [recover(c, "--wallet") for c in (codes[0], codes[7])]
     expect(all(r.returncode != 0 and not r.stdout.strip() for r in bad), "another code gives nothing")
+
+
+@case("F19-keep", "After the code the old PIN can stay, and nobody asks again; the next unlock with the code offers a new one again",
+      ["no-new-pin-page", "asks-for-ever"], seconds=100)
+def keep(bench):
+    p = bench.unlocked_phone()
+    p.lock()
+    p.open_keypad()
+    p.tap_button(p.words("forgotten"))
+    p.unlock_with_code()
+    p.field(p.words("new-pin"), 10)
+    p.tap_button(p.words("later"))
+    time.sleep(1)
+    expect(not wait_until(lambda: [n for n in p.screen() if p.words("new-pin").search(n["name"])], 3, 0.3), "the page is gone and stays away")
+    p.lock()
+    p.unlock()  # with the old PIN
+    expect(not wait_until(lambda: [n for n in p.screen() if p.words("new-pin").search(n["name"])], 3, 0.3), "nor does it come after the PIN")
+    p.lock()
+    p.open_keypad()
+    p.tap_button(p.words("forgotten"))
+    p.unlock_with_code()
+    p.field(p.words("new-pin"), 10)
+
+
+@case("F20-settings", "The settings name the applications whose keys are lost, and lead to restoring them or to a new start",
+      needs="ui", languages=BOTH, seconds=120,
+      breaks={"settings-not-listed": "sed -i 's, /usr/bin/plasma-settings,,' /usr/lib/keyhold/keyhold.conf; systemctl restart keyhold"})
+def lost_in_settings(bench):
+    p = bench.unlocked_phone()
+    key = create(p)
+    create(p, "acceptance-bank create once 'Only here' --not-recoverable")
+    lose_everything(p)
+    p.unlock_with_code()
+    p.field(p.words("new-pin"), 10)
+    p.tap_button(p.words("later"))
+    time.sleep(1)
+    p.start("plasma-open-settings kcm_keyhold")
+    expect(p.says(re.compile("Acceptance Bank"), 15), "the settings name the application")
+    p.screenshot("SET-1-lost")
+    p.tap_button(p.words("do-restore"))
+    p.field(p.words("new-pin"), 5)
+    p.screenshot("RESTORE")
+    p.type_into(p.words("new-pin"), NEW)
+    p.type_into(p.words("again"), NEW)
+    p.tap_button(p.words("do-restore"))
+    wait_until(lambda: p.status()["problem"] == "", 20, 0.3, "the code brings back what can come back")
+    job = p.start(GET)
+    p.prompt_pin(NEW)
+    expect(ok(job, "the application gets its key", 5)["key"] == key, "it is the same key")
+    p.call("bring_to_front", "settings")
+    expect(p.says(p.words("cannot-restore"), 5) and p.says(re.compile("Acceptance Bank"), 1), "a key that stays lost is named as such")
+    p.screenshot("SET-1-gone")
+    p.tap_button(p.words("give-up"))
+    p.type_into(p.words("old-pin"), NEW)
+    p.tap_button(p.words("give-up"))
+    wait_until(lambda: not p.status()["lost-keys"], 10, 0.3, "the lost key is given up")

@@ -12,6 +12,10 @@ place of the PIN hash in `/etc/shadow`, so it is also the emergency login when n
 With a hardware backend nothing on the disk allows to check a guessed PIN. The software backend cannot do that: whoever reads
 its root-only files can try PINs at his own speed.
 
+**The backend in use never changes by itself.** An account stays with the backend it was set up with, whatever the device or an
+update configures later. While that backend is silent, or gone, the code opens everything, and nothing moves elsewhere. Only
+root moves an account, on purpose, with `keyholdctl switch-backend`.
+
 **An account is set up when its code was shown.** Before that keyhold changes nothing: the login is the one of the system, the
 wallet password lies unprotected in the root-only store and is answered at once, and applications get `NotSetUp`.
 
@@ -93,8 +97,8 @@ When the application leaves the foreground the agent calls `CancelPrompt`. One p
 
 In front of `pam_unix`, which stays for accounts that are not set up and for the code when keyhold is gone:
 
-    auth     [success=end ignore=ignore default=die] pam_keyhold.so
-    password [success=end ignore=ignore default=die] pam_keyhold.so
+    auth     [success=end auth_err=die maxtries=die default=ignore] pam_keyhold.so
+    password [success=end auth_err=die maxtries=die authtok_err=die default=ignore] pam_keyhold.so
 
 and behind the whole block, for accounts that are not set up yet, so that the page with the code need not ask for the PIN:
 
@@ -108,19 +112,23 @@ Whether an account is set up is told by a file anyone may see, `/var/lib/keyhold
 | PIN or code right | success | |
 | wrong | `PAM_AUTH_ERR`, with the usual delay of 2 s | as usual |
 | locked out | `PAM_MAXTRIES` | a message with the seconds |
-| backend or keyhold silent | ignore: `pam_unix` checks the text, a code in the way it is printed | "The PIN cannot be checked right now. Enter the recovery code." |
+| backend silent or without its memory, or keyhold silent | ignore: `pam_unix` checks the text, a code in the way it is printed | "The PIN cannot be checked right now. Enter the recovery code." |
 | login from another machine (`PAM_RHOST`) | only a code goes on to `pam_unix`, everything else is wrong | nobody on the network can try PINs or use up tries |
 
-- It never answers `PAM_AUTHINFO_UNAVAIL`: after that the lock screen of KDE takes no more input.
+- It never answers `PAM_AUTHINFO_UNAVAIL`: after that the lock screen of KDE takes no more input. A module that is missing
+  or does not load is passed over by the controls above, for the same reason.
 - `PAM_AUTHTOK` is left for the modules behind it, so none of them asks again.
 - It waits 5 s for a sign of keyholdd, so a restart after a crash loses no PIN, and 20 s for the result.
 - keyholdd takes PINs from root and from the lock screens in the configuration (`Unlockers=`); other programs of the user get
   no answer from it.
 - Only a text that is a well-formed code (12 characters, right check character) is ever tried as a code, so a wrong PIN costs
   no slow hash.
-- **A code at the login** opens the wallet at once. While the backend is silent it keeps unlocking, the prompt of an
-  application asks for it (`method` `code`), and `Restore` does not need it again. As soon as the backend answers, the PIN is
-  valid as before. Nothing moves to software unless `Restore` is called.
+- **A code at the login** opens the wallet at once, every time. While the backend is silent the prompt of an application asks
+  for it (`method` `code`) at every access; new keys and a new PIN are `Unavailable`. As soon as the backend answers, the PIN
+  is valid as before.
+- **A backend that answers but forgot everything** (repair, reset) is no wrong PIN: it is treated like a silent one, every
+  login asks it again, and nothing in the store is given up. After the login with the code, `Restore` sets a new PIN in the
+  same backend without the old PIN or a second time the code. The same way out leads from a forgotten PIN.
 - `passwd` changes the PIN through keyhold. root without the present PIN is refused: that is what the code is for.
   At its start keyholdd puts the hash of the code back into `/etc/shadow` where something else got there.
 
@@ -146,15 +154,16 @@ Every call with a PIN checks it, so any program of the user may call. Those mark
 
 | Member | Meaning |
 |---|---|
-| `GetStatus() -> a{sv}`, signal `StatusChanged()` | `set-up` (b); `prepared` (b): `BeginPreparedSetup` works; `unlocked` (b); `recovery-created` (x); `problem` (s): empty, `lost` (offer `Restore`, or `StartOver` without the code) or `hardware` (the backend does not answer: offer to wait or `Restore`); `code-known` (b): unlocked with the code, `Restore` takes an empty one; `lost-keys` (a(ss) application id, key); `backend` (s) |
+| `GetStatus() -> a{sv}`, signal `StatusChanged()` | `set-up` (b); `prepared` (b): `BeginPreparedSetup` works; `unlocked` (b); `recovery-created` (x); `problem` (s): empty, `lost` (the backend forgot, or the store is damaged) or `hardware` (the PIN cannot be checked right now); `new-pin` (b): the backend answers, so `Restore` can set a new PIN now; `code-known` (b): unlocked with the code within the last half hour, `Restore` takes an empty one; `lost-keys` (a(ss) application id, key); `backend` (s), the one in use; `default-backend` (s), the one for new set-ups |
 | `BeginRecovery(h pin) -> h` | a new code. Before the set-up the PIN is the password of the account, or becomes the PIN if it has none |
 | `BeginPreparedSetup() -> h` * | the same with the PIN of the last unlock, so that the page with the code does not ask |
 | `ConfirmRecovery()` | the code was shown: it is valid now and the one before is not; an account is set up by this. Without it nothing changed, a restart forgets the code, and the next `Begin...` makes another |
 | `CancelRecovery()` | |
 | `CheckCode(h code) -> b` | typing errors only |
-| `ChangePin(h old, h new)` | one write; `Unavailable` while the backend is silent, then `Restore` sets a new PIN |
-| `Restore(h code, h pin) -> a{sv}` | sets this PIN and brings back what was lost: `wallet` (b), `restored` (u), `not-restored` (u). An empty code * after an unlock with it. If the hardware does not answer, everything goes to the software backend and `GetCapabilities` says `software`; at the first PIN after it answers again it moves back, together with what could not be restored |
+| `ChangePin(h old, h new)` | one write; `Unavailable` while the backend is silent |
+| `Restore(h code, h pin) -> a{sv}` | sets this PIN and brings back what was lost: `wallet` (b), `restored` (u), `not-restored` (u). An empty code * after an unlock with it. Always in the backend in use; `Unavailable` while that is silent (`new-pin` false) |
 | `StartOver(h pin)` | gives up application keys that are lost |
+| `SwitchBackend(u uid, h text, h pin) -> a{sv}` | root only (`keyholdctl switch-backend`): moves the account to the default backend in one write. With the PIN, which stays, or with the code and a new PIN. Answers as `Restore`; `Exists` if it is there already |
 
 Errors: those above and `WrongPin`, `LockedOut` (message: seconds), `BadCode` (typing error), `WrongCode`.
 
@@ -171,7 +180,7 @@ by keyholdd, so that a PIN change becomes valid with one write.
 | enroll-pin(new, credential?, old?) -> credential | with the old pair: blobs stay valid under both credentials. Without: a new identity |
 | seal(method, credential, secret) -> blob | needs no approval. Method `pin` (persistent) or `finger` (valid until reboot or a changed finger list) |
 | begin(blob) -> operation | errors: `lost` (blob will never open again), `changed` (finger list), `unavailable` |
-| authorize-pin(operation, credential, pin) | ok, wrong, locked out for n seconds |
+| authorize-pin(operation, credential, pin) | ok, wrong, locked out for n seconds, `lost` (the enrolment is not known any more; never reported as wrong) |
 | await-finger(operation) | events: touched, not recognised, matched, unavailable |
 | finish(operation) -> secret | only once, only after a proof for this operation |
 | cancel(operation) | |
@@ -182,8 +191,17 @@ adds only the transport.
 
 keyholdd seals one key-encryption key per user in the backend and keeps the wallet password and the application keys encrypted
 with it. So a first PIN prepares the finger for all applications with one operation. The key-encryption key is wiped right
-after each use. Keys that never leave the hardware will get their own blob each. If another backend is configured than the one
-in use, everything moves there at the next PIN.
+after each use. Keys that never leave the hardware will get their own blob each.
+
+Which backend protects new set-ups is a setting of the device: `Backend=` in `/usr/lib/keyhold/conf.d/*.conf`, which the
+package of the device brings along, or the same in `/etc/keyhold/conf.d` and `/etc/keyhold/keyhold.conf`, which take precedence.
+Without one it is `software`.
+
+**Gatekeeper that lost its memory.** Its answers follow the source of Android (`gatekeeper.cpp`): it recomputes an HMAC over the
+handle, so without its password key every PIN is just wrong (`ERROR_INVALID`, later waiting times), and without the failure
+record of the user it fails with `ERROR_UNKNOWN` before it looks at the PIN. Keymaster in turn answers `INVALID_KEY_BLOB` in
+`begin`, before any PIN is asked. The Android logic therefore enrols a second, public text beside the PIN, under a user of its
+own. When a PIN is refused it tries that text: refused as well means that the enrolment is lost, not that the PIN is wrong.
 
 ## Recovery
 

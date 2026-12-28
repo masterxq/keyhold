@@ -35,7 +35,8 @@ The package has to be built with `-DBUILD_TESTING=ON -DTEST_POINTS=ON`: the cras
 With the real screens (no stand-in `ui`) `--proof` breaks the installed parts instead: each case that names `breaks` has to be
 red with each of them.
 
-Some cases are marked in `--list`: `[service]` runs only with the real service, `[ui]` only with the real screens, `[sigmo]` only with that folder, `[packages]`
+Some cases are marked in `--list`: `[service]` runs only with the real service, `[wallet]` only with the real wallet, `[ui]`
+only with the real screens, `[sigmo]` only with that folder, `[packages]`
 only without any stand-in. `[standin-red]` is red with the unmodified kwalletd6, which blocks while a program waits.
 
 ## Parts

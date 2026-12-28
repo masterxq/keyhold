@@ -40,7 +40,7 @@ class Bench:
         p = phone_class("%s-%s" % (self.name, tag), self.language, self.output)
         p.uid = uid or p.uid
         self.phones.append(p)
-        p.create([*prepare, *(setup.commands(self.mistake) if keyhold else ()), *([self.broken] if self.broken else ())])
+        p.create(prepare, (*(setup.commands(self.mistake) if keyhold else ()), *([self.broken] if self.broken else ())), packages=keyhold)
         if keyhold and set_up:
             p.set_up()
         if session:
@@ -51,6 +51,12 @@ class Bench:
         p = self.phone(tag, prepare, **more)
         p.unlock()
         return p
+
+    def check_journals(self):
+        """What must not happen in any case: a login that KDE refuses because it comes within the waiting time."""
+        for p in self.phones:
+            r = p.root("journalctl -b --no-pager", check=False)
+            expect("attempt too soon" not in r.stdout, "the lock screen tries a login within the waiting time")
 
     def note(self, text):
         self.notes.append(text)

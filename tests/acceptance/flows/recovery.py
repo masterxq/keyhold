@@ -257,6 +257,45 @@ def forgotten(bench):
     expect(p.account_accepts(p.code), "the code stays the same")
 
 
+LOCK_STATE = "/usr/share/plasma/shells/org.kde.plasma.mobileshell/contents/lockscreen/LockScreenState.qml"
+TOO_SOON = "sed -i 's/if (!failDelayActive && /if (/' " + LOCK_STATE
+
+
+@case("F19-early-return", "The whole code and Return within the waiting time after a failed PIN: it counts once the time is over, nobody types twice",
+      needs="ui", seconds=110, languages=BOTH,
+      breaks={"return-too-soon": TOO_SOON, "return-lost": TOO_SOON + "; sed -i 's/if (!root.responded) {/if (false) {/' " + LOCK_STATE})
+def early_return(bench):
+    p = bench.unlocked_phone()
+
+    def code_at_once(begin):
+        p.call("text", p.code, 0.02)
+        p.call("key", "Return")
+        seconds = time.monotonic() - begin
+        expect(seconds < 2.7, "the test types within the waiting time of KDE", seconds)
+        wait_until(lambda: not p.locked(), 8, 0.05, "the code unlocks without being typed again")
+        expect("too soon" not in p.root("journalctl -b --no-pager").stdout, "no login was tried within the waiting time")
+
+    # the user goes to the code after a wrong PIN
+    p.lock()
+    p.enter_pin("0000")
+    expect(p.lock_screen_says(p.words("wrong"), 6), "a wrong PIN is told")
+    begin = time.monotonic()
+    p.tap_button(p.words("forgotten"))
+    wait_until(p.letters, 2, 0.02, "the code is asked for, with letters")
+    code_at_once(begin)
+    p.tap_button(p.words("later"), seconds=10)
+    # the lock screen goes there itself when the PIN cannot be checked
+    p.hardware("tee off")
+    p.reboot()
+    p.open_keypad(letters=True)
+    if not p.letters():
+        p.enter_pin(PIN)
+    begin = time.monotonic()
+    wait_until(p.letters, 10, 0.02, "the lock screen switches to letters by itself")
+    begin = max(begin, time.monotonic() - 0.3)
+    code_at_once(begin)
+
+
 @case("F19-restore", "The hardware forgot everything: the code and a new PIN bring back wallet and keys",
       ["restores-everything", "problem-always", "code-leaves-wallet-closed"], seconds=100)
 def restore(bench):

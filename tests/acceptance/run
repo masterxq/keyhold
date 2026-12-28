@@ -37,6 +37,9 @@ def one(work):
     start, verdict, reason = time.monotonic(), "green", ""
     try:
         c.function(bench)
+        import setup
+        if "ui" not in setup.STANDIN:
+            bench.check_journals()
     except AssertionError as e:
         verdict, reason = "red", str(e)
     except Exception as e:
@@ -90,7 +93,7 @@ def main():
         if options.proof and c.needs and not (c.needs == "sigmo" and "KEYHOLD_ACCEPTANCE_SIGMO" in os.environ):
             continue
         for language in c.languages:
-            if not (c.needs == "packages" and not real or c.needs == "ui" and not ui or c.needs == "service" and not setup.REAL_SERVICE or c.needs == "sigmo" and "KEYHOLD_ACCEPTANCE_SIGMO" not in os.environ):
+            if not (c.needs == "packages" and not real or c.needs == "ui" and not ui or c.needs == "service" and not setup.REAL_SERVICE or c.needs == "wallet" and "wallet" in setup.STANDIN or c.needs == "sigmo" and "KEYHOLD_ACCEPTANCE_SIGMO" not in os.environ):
                 work.append((c, language, None, folder))
         if options.proof:
             work += [(c, c.languages[0], m, folder) for m in c.mistakes]

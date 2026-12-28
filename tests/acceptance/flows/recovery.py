@@ -369,6 +369,7 @@ def offline(bench):
       ["no-new-pin-page", "asks-for-ever"], seconds=100)
 def keep(bench):
     p = bench.unlocked_phone()
+    time.sleep(1.5)  # a lock right after the unlock is lost
     p.lock()
     p.open_keypad()
     p.tap_button(p.words("forgotten"))

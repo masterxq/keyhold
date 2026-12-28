@@ -24,7 +24,9 @@ ONLY_KEYHOLD = UNIT % ("ExecStartPre=/bin/sh -c 'until busctl call io.github.mas
 # starts everything in the moment the screen opens, whatever runs already
 AT_ONCE = """cat > /usr/local/bin/at-once <<'X'
 #!/bin/sh
-while busctl --user call org.freedesktop.ScreenSaver /ScreenSaver org.freedesktop.ScreenSaver GetActive | grep -q true; do sleep 0.02; done
+locked() { busctl --user call org.freedesktop.ScreenSaver /ScreenSaver org.freedesktop.ScreenSaver GetActive | grep -q true; }
+until locked; do sleep 0.1; done
+while locked; do sleep 0.02; done
 touch $XDG_RUNTIME_DIR/keyhold-first-unlock
 cd $XDG_RUNTIME_DIR/systemd/generator && for unit in *.service.d; do systemctl --user start --no-block "${unit%.d}"; done
 exit 0

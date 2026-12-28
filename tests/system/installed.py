@@ -65,7 +65,8 @@ with tempfile.TemporaryDirectory() as folder:
         with open(f"{folder}/{version}/DEBIAN/control", "w") as file:
             file.write(f"Package: kwallet6\nVersion: {version}\nArchitecture: all\nMaintainer: test\nDescription: test\n")
         run("dpkg-deb", "--build", f"{folder}/{version}", f"{folder}/{version}.deb")
-        equal(run("dpkg", "-i", "--no-act", f"{folder}/{version}.deb", check=False).returncode == 0, fits, f"kwallet6 {version}")
+        equal(run("dpkg", "-i", f"{folder}/{version}.deb", check=False).returncode == 0, fits, f"kwallet6 {version}")
+        run("dpkg", "--purge", "kwallet6")
 print("ok     needs the right kwallet")
 
 # which programs wait: the lists of the package, a device and an administrator

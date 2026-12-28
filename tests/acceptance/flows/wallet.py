@@ -5,7 +5,7 @@ import re
 import time
 
 from case import case, error, expect, ok, wait_until
-from phone import PIN
+from phone import PIN, Failure
 from recovery import code_on_screen
 
 OLD_WALLET = "runuser -u phone -- env HOME=/home/phone make-wallet '%s'"
@@ -115,6 +115,21 @@ def before_ksecretd(bench):
     expect(job.running, "the program waits for the first PIN", job.result(0))
     p.unlock()
     right(job.result(15), "libsecret", "and goes on with the right value")
+
+
+@case("F2-other-keyring", "Another keyring is installed too: in Plasma the wallet still answers, and waits for the first PIN",
+      ["no-activation"], seconds=100)
+def other_keyring(bench):
+    p = filled(bench, ["libsecret"], prepare=[
+        "printf '[D-BUS Service]\\nName=org.freedesktop.secrets\\nExec=/usr/bin/touch /tmp/other-keyring\\n'"
+        " > /usr/share/dbus-1/services/org.freedesktop.secrets.service"])
+    p.user("systemctl --user stop plasma-kwallet-pam.service; pkill -x ksecretd; sleep 0.5", check=False)
+    job = p.start(client("libsecret"))
+    time.sleep(8)
+    expect(job.running, "the program waits for the first PIN", job.result(0))
+    p.unlock()
+    right(job.result(15), "libsecret", "and goes on with the right value")
+    expect(p.root("test -e /tmp/other-keyring", check=False).returncode != 0, "the other keyring was not started")
 
 
 # kwalletd6 of the unmodified KDE waits in its main thread, so these are red without its patch (see baseline/README.md)
@@ -270,6 +285,67 @@ def update_power_loss(bench):
         except AssertionError as e:
             raise AssertionError("power loss %.1f s after the PIN: %s" % (delay, e)) from None
         del reader
+
+
+@case("F5-write-cut", "ksecretd dies at any step of the conversion that reaches the disk, or that step fails: every entry is there afterwards",
+      needs="wallet", seconds=400)
+def write_cut(bench):
+    archive, before = old_phone(bench)
+    p = bench.phone(session=False, set_up=False)
+    put_wallet(p, archive)
+    p.start_session()
+    p.unlock()
+    entries_readable(p)  # keyhold has the password from now on
+    # Whoever starts ksecretd next gets it under strace, with the fault in /tmp/fault. The capability is for strace: ksecretd
+    # does not let itself be looked at.
+    p.root("setcap cap_sys_ptrace+ep /usr/bin/strace")
+    p.root("cat > /usr/local/bin/ksecretd-fault; chmod 755 /usr/local/bin/ksecretd-fault", stdin="""#!/bin/sh
+if mv /tmp/fault /tmp/fault-used 2>/dev/null; then
+	exec strace -f -o /tmp/strace.log -e trace=fsync,fdatasync,rename,renameat2,linkat,unlink $(cat /tmp/fault-used) /usr/bin/ksecretd
+fi
+exec /usr/bin/ksecretd
+""")
+    p.root("sed -i 's,=/usr/bin/ksecretd,=/usr/local/bin/ksecretd-fault,' $(grep -ls =/usr/bin/ksecretd /usr/share/dbus-1/services/* /run/user/*/dbus-1/services/*)")
+    p.user("systemctl --user stop plasma-kwallet-pam.service; busctl --user call org.freedesktop.DBus /org/freedesktop/DBus"
+           " org.freedesktop.DBus ReloadConfig", check=False)
+
+    def convert(fault=""):
+        """The conversion once more from the old wallet, with a fault. How often it called what reaches the disk."""
+        p.user("pkill -x kwalletd6; pkill -x ksecretd", check=False)
+        for _ in range(4):  # until none started in between has the converted wallet still open
+            put_wallet(p, archive)
+            p.user("rm -f /tmp/strace.log; echo '%s' > /tmp/fault; pkill -x ksecretd" % fault, check=False)
+            p.user("sleep 0.5; timeout 25 secret-tool lookup n 0; sleep 1", check=False)
+            text = p.user("cat /tmp/strace.log", check=False).stdout
+            calls = {}
+            for call in re.findall(r"^\d+ +(\w+)\(", text, re.M):
+                calls[call] = calls.get(call, 0) + 1
+            if calls and (not fault or "INJECTED" in text or "killed by SIGKILL" in text):
+                return calls
+        raise Failure("bench: no conversion under strace: %s" % text[-300:])
+
+    calls = convert()
+    expect(calls.get("rename") and calls.get("fdatasync"), "bench: the conversion was traced", calls)
+    expect(not dump(p, "")["opens"], "bench: without a fault the wallet is converted")
+    bench.note(" ".join("%s:%d" % c for c in sorted(calls.items())))
+    for call, count in sorted(calls.items()):
+        for n in range(1, count + 1):
+            for fault in ("signal=KILL", "error=ENOSPC"):
+                convert("-e inject=%s:%s:when=%d" % (call, fault, n))
+                p.user("pkill -x ksecretd; sleep 0.3", check=False)
+                try:
+                    for i in range(6):
+                        r = p.user("timeout 25 secret-tool lookup n %d" % i, check=False)
+                        expect(r.stdout == "secret-%d" % i, "entry %d is still there" % i, r.stdout + r.stderr)
+                    r = dump(p, "")
+                    if r["opens"]:
+                        expect(r["entries"] == before["entries"], "the old wallet is complete", r)
+                except AssertionError as e:
+                    raise AssertionError("%s at %s number %d: %s" % (fault, call, n, e)) from None
+    wait_until(lambda: not dump(p, "")["opens"], 20, 1, "in the end the wallet no longer opens without a password")
+    entries_readable(p)
+    asked = [n["name"] for n in p.screen("ksecretd") if "wallet" in n["name"].lower() and n["role"] in ("dialog", "window", "frame")]
+    expect(not asked, "nobody was asked for a password", asked)
 
 
 @case("F6-own-password", "A wallet with a password of the user's own is left alone", ["takes-over-own-wallet"])

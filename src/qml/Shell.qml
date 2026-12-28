@@ -87,8 +87,12 @@ Item {
         if (locked) {
             // nothing half typed or shown stays behind the lock screen
             window.active = false;
+            if (window.code !== "") {
+                keyholdSettings.cancelRecovery(window.code);
+                window.code = "";
+            }
             again.active = false;
-            keyholdSettings.cancelRecovery();
+            window.refused = false;
         } else {
             keyholdSettings.refresh();
         }
@@ -103,12 +107,19 @@ Item {
 
     function look(): void {
         const status = keyholdSettings.status;
-        if (locked || initialSetup || !keyholdSettings.ready || window.active) {
+        if (locked || initialSetup || !keyholdSettings.ready || keyholdSettings.busy || window.active) {
             return;
         }
         if (!status["set-up"] && status["prepared"]) {
+            if (window.refused) {
+                return;
+            }
             keyholdSettings.beginPreparedSetup(result => {
-                if (result.error === "" && !root.locked) {
+                if (result.error !== "") {
+                    window.refused = true;
+                } else if (root.locked) {
+                    keyholdSettings.cancelRecovery(result.value);
+                } else {
                     window.show("code", result.value);
                 }
             });
@@ -122,6 +133,7 @@ Item {
 
         property string page
         property string code
+        property bool refused: false // no code until the next unlock; every answer changes the status, a refusal too
         property bool answered: false // the question for a new PIN comes once for each unlock with the code
 
         function show(which: string, text: string): void {
@@ -139,6 +151,7 @@ Item {
                 again.what = names;
                 again.active = true;
             }
+            onReplaced: code => window.code = code
             onFinished: Qt.callLater(() => {
                 window.answered = window.page === "new-pin";
                 window.code = "";

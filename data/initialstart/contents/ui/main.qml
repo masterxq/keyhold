@@ -11,7 +11,7 @@ import io.github.masterxq.keyhold as Keyhold
 InitialStartModule {
     id: root
 
-    property string stage: "pin" // pin, repeat, code, done
+    property string stage: "pin" // pin, repeat, code, done; none: not on this phone
     property string pin
     property string code
     property string error
@@ -51,14 +51,7 @@ InitialStartModule {
             }
             return true;
         case "code":
-            settings.confirmRecovery(result => {
-                error = Keyhold.Texts.error(result);
-                if (error === "") {
-                    stage = "done";
-                    code = "";
-                    finished();
-                }
-            });
+            view.confirm();
             return true;
         }
         return false;
@@ -66,7 +59,9 @@ InitialStartModule {
 
     function back(): bool {
         if (stage === "repeat" || stage === "code" && !settings.status["prepared"]) {
-            settings.cancelRecovery();
+            if (code !== "") {
+                settings.cancelRecovery(code);
+            }
             stage = "pin";
             code = error = "";
             field.clear();
@@ -96,17 +91,21 @@ InitialStartModule {
             Qt.inputMethod.hide();
             code = result.value;
             stage = "code";
+        } else if (result.error === "Unsupported") {
+            stage = "none";
         }
     }
 
     readonly property Keyhold.Settings settings: Keyhold.Settings {
+        property bool asked: false // once: every answer changes the status, a refusal too
         onStatusChanged: {
             if (!ready || status["set-up"]) {
                 return;
             }
             root.available = true;
             // the wizard may be there before the first unlock, which is where keyhold sees the PIN
-            if (status["prepared"] && root.stage === "pin" && !busy) {
+            if (status["prepared"] && root.stage === "pin" && !busy && !asked) {
+                asked = root.existing = true;
                 beginPreparedSetup(result => root.shown(result));
             }
         }
@@ -157,9 +156,23 @@ InitialStartModule {
             }
 
             Keyhold.CodeView {
+                id: view
                 Layout.fillWidth: true
                 visible: root.stage === "code"
+                settings: root.settings
                 code: root.code
+                confirmText: i18nd("keyhold", "Next")
+                onConfirmed: {
+                    root.stage = "done";
+                    root.code = "";
+                    root.finished();
+                }
+                onReplaced: code => root.code = code
+                onInvalid: {
+                    root.code = "";
+                    root.stage = "pin";
+                    root.error = Keyhold.Texts.invalid;
+                }
                 introduction: "" // the title says it
             }
 

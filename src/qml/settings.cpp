@@ -162,14 +162,14 @@ void Settings::beginPreparedSetup(const QJSValue &then)
     send(u"BeginPreparedSetup"_s, {}, then);
 }
 
-void Settings::confirmRecovery(const QJSValue &then)
+void Settings::confirmRecovery(const QString &code, const QJSValue &then)
 {
-    send(u"ConfirmRecovery"_s, {}, then);
+    send(u"ConfirmRecovery"_s, {QVariant::fromValue(service::give(code))}, then);
 }
 
-void Settings::cancelRecovery()
+void Settings::cancelRecovery(const QString &code)
 {
-    send(u"CancelRecovery"_s, {}, {});
+    send(u"CancelRecovery"_s, {QVariant::fromValue(service::give(code))}, {});
 }
 
 void Settings::checkCode(const QString &code, const QJSValue &then)

@@ -9,6 +9,10 @@ QtObject {
     // a singleton does not see the functions of the engine it runs in (the settings set them for each page)
     readonly property KLocalizedQmlContext words: KLocalizedQmlContext {}
 
+    // the code the user saw will never be valid, and he may have it on paper already
+    readonly property string invalid: words.i18nd("keyhold", "The code shown before is not valid.")
+    readonly property string replaced: words.i18nd("keyhold", "The code shown before is not valid. Write this one down instead.")
+
     function error(result: var): string {
         switch (result.error) {
         case "":
@@ -25,6 +29,8 @@ QtObject {
             return words.i18nd("keyhold", "The PIN needs at least 4 characters.");
         case "Unavailable":
             return words.i18nd("keyhold", "This does not work right now because the security chip does not answer. Try again later.");
+        case "Unsupported":
+            return words.i18nd("keyhold", "Nothing was changed, and your PIN works as before. The protection cannot be set up because the login of this phone was changed by hand.");
         case "NotSetUp":
             return words.i18nd("keyhold", "There is no recovery code yet.");
         }

@@ -13,6 +13,8 @@ Kirigami.ApplicationWindow {
     property string code
 
     signal finished()
+    // another code took the place of this one; empty: there is none yet
+    signal replaced(string code)
     // the keys of these applications cannot be restored
     signal lost(string names)
 
@@ -33,9 +35,28 @@ Kirigami.ApplicationWindow {
             leftPadding: 0
             rightPadding: 0
 
-            CodeView {
-                code: root.code
-                introduction: i18nd("keyhold", "From now on your PIN protects your passwords. Write this code down for it.")
+            ColumnLayout {
+                CodeView {
+                    id: view
+                    Layout.fillWidth: true
+                    visible: root.code !== ""
+                    settings: root.settings
+                    code: root.code
+                    confirmText: codeButtons.mainText
+                    introduction: i18nd("keyhold", "From now on your PIN protects your passwords. Write this code down for it.")
+                    onConfirmed: root.finished()
+                    onReplaced: code => root.replaced(code)
+                    onInvalid: root.replaced("")
+                }
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    Layout.margins: Kirigami.Units.gridUnit
+                    visible: root.code === ""
+                    wrapMode: Text.Wrap
+                    horizontalAlignment: Text.AlignHCenter
+                    text: root.settings.status["set-up"] ? Texts.invalid
+                        : i18nd("keyhold", "The code shown before is not valid. You get a new one the next time you unlock the phone.")
+                }
             }
 
             footer: Item {
@@ -47,12 +68,7 @@ Kirigami.ApplicationWindow {
                     mainText: i18nd("keyhold", "Done")
                     mainIcon: "dialog-ok"
                     mainEnabled: !root.settings.busy
-                    onMainClicked: root.settings.confirmRecovery(result => {
-                        if (result.error !== "") {
-                            applicationWindow().showPassiveNotification(Texts.error(result));
-                        }
-                        root.finished();
-                    })
+                    onMainClicked: root.code !== "" ? view.confirm() : root.finished()
                 }
             }
         }

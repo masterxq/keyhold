@@ -63,8 +63,10 @@ ColumnLayout {
 
     Settings {
         id: client
+        property bool asked: false // once: every answer changes the status, a refusal too
         onStatusChanged: {
-            if (root.page === "new-code" && status["prepared"] && root.code === "" && !busy) {
+            if (root.page === "new-code" && status["prepared"] && root.code === "" && !busy && !asked) {
+                asked = true;
                 beginPreparedSetup(result => {
                     if (result.error === "") {
                         root.code = result.value;
@@ -73,7 +75,7 @@ ColumnLayout {
             }
         }
     }
-    Component.onDestruction: if (code !== "") client.cancelRecovery()
+    Component.onDestruction: if (code !== "") client.cancelRecovery(code)
 
     NewPinForm {
         id: form
@@ -102,13 +104,26 @@ ColumnLayout {
     }
 
     CodeView {
+        id: view
         Layout.topMargin: Kirigami.Units.gridUnit
         Layout.fillWidth: true
         visible: root.code !== ""
+        settings: client
         code: root.code
+        confirmText: button.mainText
+        onConfirmed: {
+            root.code = "";
+            root.done();
+        }
+        onReplaced: code => root.code = code
+        onInvalid: {
+            root.code = "";
+            form.error = Texts.invalid;
+        }
     }
 
     Buttons {
+        id: button
         Layout.fillWidth: true
         Layout.leftMargin: Kirigami.Units.gridUnit
         Layout.rightMargin: Kirigami.Units.gridUnit
@@ -125,15 +140,7 @@ ColumnLayout {
                 root.send();
                 return;
             }
-            client.confirmRecovery(result => {
-                if (result.error !== "") {
-                    form.error = Texts.error(result);
-                }
-                root.code = "";
-                if (result.error === "") {
-                    root.done();
-                }
-            });
+            view.confirm();
         }
     }
 }

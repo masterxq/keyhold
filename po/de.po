@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: keyhold\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-28 08:54+0100\n"
+"POT-Creation-Date: 2026-12-28 19:23+0100\n"
 "Language: de\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -39,6 +39,9 @@ msgstr "Wiederherstellungscode"
 
 msgid "Write this code down."
 msgstr "Schreib diesen Code auf."
+
+msgid "It is valid once you tap “%1”."
+msgstr "Er gilt, sobald du auf „%1“ tippst."
 
 msgid "If you forget the PIN, or the phone has a defect, only this code gets you back to your data."
 msgstr "Wenn du die PIN vergisst oder das Telefon einen Defekt hat, kommst du nur mit diesem Code wieder an deine Daten."
@@ -84,6 +87,9 @@ msgstr "Neue PIN festlegen"
 
 msgid "From now on your PIN protects your passwords. Write this code down for it."
 msgstr "Deine Passwörter werden ab jetzt mit deiner PIN geschützt. Schreib dafür diesen Code auf."
+
+msgid "The code shown before is not valid. You get a new one the next time you unlock the phone."
+msgstr "Der eben gezeigte Code gilt nicht. Beim nächsten Entsperren bekommst du einen neuen."
 
 msgid "Done"
 msgstr "Fertig"
@@ -243,6 +249,12 @@ msgstr "Sperre das Telefon und entsperre es mit der PIN, damit alle Apps ihre Pa
 msgid "The keys of these apps could not be restored: %1."
 msgstr "Die Schlüssel dieser Apps ließen sich nicht wiederherstellen: %1."
 
+msgid "The code shown before is not valid."
+msgstr "Der eben gezeigte Code gilt nicht."
+
+msgid "The code shown before is not valid. Write this one down instead."
+msgstr "Der eben gezeigte Code gilt nicht. Schreib stattdessen diesen auf."
+
 msgid "Too many attempts. Try again in %1."
 msgstr "Zu viele Versuche. Versuche es in %1 noch einmal."
 
@@ -254,6 +266,9 @@ msgstr "Die PIN braucht mindestens 4 Zeichen."
 
 msgid "This does not work right now because the security chip does not answer. Try again later."
 msgstr "Das geht gerade nicht, weil der Sicherheitschip nicht antwortet. Versuche es später noch einmal."
+
+msgid "Nothing was changed, and your PIN works as before. The protection cannot be set up because the login of this phone was changed by hand."
+msgstr "Es wurde nichts geändert, deine PIN gilt wie bisher. Der Schutz lässt sich nicht einrichten, weil die Anmeldung dieses Telefons von Hand angepasst wurde."
 
 msgid "There is no recovery code yet."
 msgstr "Es gibt noch keinen Wiederherstellungscode."

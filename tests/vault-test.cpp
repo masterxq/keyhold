@@ -1002,6 +1002,31 @@ TEST(damaged_store)
     CHECK(bench.letsIn("2222") && bench.letsIn(code));
 }
 
+TEST(damaged_before_the_set_up)
+{
+    Bench bench;
+    const std::string wallet = bench.wallet();
+    const fs::path file = bench.work / "state" / "1000.json";
+    // of a later version: not ours to touch
+    std::ofstream(file, std::ios::trunc) << R"({"format": 2, "wallet": {}})";
+    bench.restart();
+    Secret password;
+    CHECK(bench.vault->walletPassword(Uid, password).result == Result::Unavailable);
+    CHECK(fs::exists(file));
+    for (const char *damaged : {"{", ""}) {
+        std::ofstream(file, std::ios::trunc) << damaged;
+        bench.restart();
+        const std::string fresh = bench.wallet();
+        CHECK(!fresh.empty() && fresh != wallet && !bench.vault->status(Uid).lost && bench.letsIn("1111"));
+    }
+    int kept = 0;
+    for (const auto &entry : fs::directory_iterator(bench.work / "state"))
+        kept += entry.path().filename() != "1000.json";
+    CHECK(kept == 2);
+    const std::string code = bench.code("1111");
+    CHECK(bench.letsIn("1111") && bench.letsIn(code) && !bench.create("1111").empty());
+}
+
 TEST(store_is_gone)
 {
     Bench bench;

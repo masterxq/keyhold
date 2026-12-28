@@ -84,8 +84,8 @@ public:
         , m_belongs(std::move(belongs))
     {
     }
-    /// Falls back to the previous version when the current one is damaged. The store of another account is put aside:
-    /// None. Damaged if that does not work.
+    /// Falls back to the previous version when the current one is damaged. None, after they were put
+    /// aside: the store of another account, and one that got damaged before the set-up.
     Load load(uint32_t uid, User &user);
     bool save(uint32_t uid, const User &user, Previous previous);
     /// Puts a copy aside for good, before something in it is given up. It is for the recovery code only: without the
@@ -100,6 +100,8 @@ private:
     std::string file(uint32_t uid, const std::string &suffix = {}) const;
     std::string accountFile(uint32_t uid) const;
     Load read(uint32_t uid, User &user) const;
+    /// Afterwards the account has no store.
+    bool putAside(uint32_t uid);
     std::string m_path;
     Belongs m_belongs;
 };

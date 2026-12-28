@@ -50,6 +50,9 @@ A user id can go to another account later. When the name differs and `/etc/shado
 an earlier account: it is put aside, and the mark in `accounts` goes. An account that only got another name still has the hash
 and keeps its store. A new account with the same name and the same user id is taken for the old one.
 
+A store that got damaged before the set-up is put aside as well, and a new one begins: no code could ever repair it. The wallet
+then asks for its password, which only a copy of the old file still has.
+
 ## Cryptography
 
 Everything comes from libsodium; names in brackets are its functions.

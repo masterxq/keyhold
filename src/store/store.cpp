@@ -233,18 +233,31 @@ Load Directory::load(uint32_t uid, User &user)
     const Load result = read(uid, found);
     if (result == Load::Ok && m_belongs && !m_belongs(uid, found)) {
         qCWarning(lcStore) << "the store of user" << uid << "is of an earlier account; putting it aside";
-        // the store itself last, so that the next look goes on where this one was interrupted
-        if (!archive(uid) || (unlink(accountFile(uid).c_str()) != 0 && errno != ENOENT))
-            return Load::Damaged;
-        syncDirectoryOf(accountFile(uid));
-        unlink(file(uid, ".previous").c_str());
-        unlink(file(uid).c_str());
-        syncDirectoryOf(file(uid));
-        return Load::None;
+        return putAside(uid) ? Load::None : Load::Damaged;
+    }
+    // Before the set-up no code brings anything back, and waiting does not either. A file that cannot be read right now,
+    // or of a later version, is something else.
+    if (result == Load::Damaged && access(accountFile(uid).c_str(), F_OK) != 0 && errno == ENOENT) {
+        const auto data = readFile(file(uid));
+        if (data && !QJsonDocument::fromJson(QByteArray(reinterpret_cast<const char *>(data->data()), qsizetype(data->size()))).isObject()) {
+            qCWarning(lcStore) << "nothing of the store of user" << uid << "can be used; putting it aside";
+            return putAside(uid) ? Load::None : Load::Damaged;
+        }
     }
     if (result == Load::Ok)
         user = std::move(found);
     return result;
+}
+
+bool Directory::putAside(uint32_t uid)
+{
+    // the store itself last, so that the next look goes on where this one was interrupted
+    if (!archive(uid) || (unlink(accountFile(uid).c_str()) != 0 && errno != ENOENT))
+        return false;
+    syncDirectoryOf(accountFile(uid));
+    unlink(file(uid, ".previous").c_str());
+    unlink(file(uid).c_str());
+    return syncDirectoryOf(file(uid));
 }
 
 Load Directory::read(uint32_t uid, User &user) const

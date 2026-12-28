@@ -445,6 +445,7 @@ def lost_in_settings(bench):
     p.screenshot("SET-1-lost")
     p.tap_button(p.words("do-restore"))
     p.field(p.words("new-pin"), 5)
+    time.sleep(0.5)  # the page slides in
     p.screenshot("RESTORE")
     p.type_into(p.words("new-pin"), NEW)
     p.type_into(p.words("again"), NEW)

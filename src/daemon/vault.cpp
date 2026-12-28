@@ -729,8 +729,9 @@ Answer Vault::confirmRecovery(uint32_t uid, const Secret &shownCode)
     User user;
     if (m_directory.load(uid, user) == Load::Damaged)
         return {Result::Unavailable};
+    // a page that did not hear the answer, because we went away over it, asks again
     if (!isDraft(uid, shownCode))
-        return {Result::NotFound};
+        return {user.setUp() && codeOf(user, shownCode) ? Result::Ok : Result::NotFound};
     const Session::Draft &draft = *session.draft;
     std::optional<Secret> wallet;
     if (user.setUp() == draft.wrap.has_value()) {

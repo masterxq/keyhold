@@ -140,7 +140,7 @@ public:
     /// A new code, valid once confirmRecovery() says that this one was shown. The first one sets the account up.
     Answer beginRecovery(uint32_t uid, const Secret &pin, Secret &shownCode);
     Answer beginPreparedSetup(uint32_t uid, Secret &shownCode);
-    /// NotFound: another code took its place, or it was given up.
+    /// NotFound: another code took its place, or it was given up. Ok as well if it is valid already.
     Answer confirmRecovery(uint32_t uid, const Secret &shownCode);
     void cancelRecovery(uint32_t uid, const Secret &shownCode);
 

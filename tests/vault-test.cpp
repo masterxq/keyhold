@@ -669,6 +669,8 @@ TEST(crash_during_the_set_up)
             CHECK(bench.letsIn("1111"));
             CHECK(bench.wallet() == wallet);
             CHECK(bench.vault->status(Uid).setUp == done);
+            // what a page that asks again hears about the code it shows
+            CHECK(bench.vault->confirmRecovery(Uid, pin(code)).result == (done ? Result::Ok : Result::NotFound));
             CHECK(done ? bench.letsIn(code) && bench.account.password.empty() : bench.account.login.empty());
             if (!done)
                 bench.code("1111");
@@ -839,7 +841,7 @@ TEST(only_the_code_that_was_shown)
         CHECK(bench.vault->status(Uid).setUp == setUp && !bench.letsIn(std::string(first.text())));
         bench.vault->cancelRecovery(Uid, first); // not its own any more
         CHECK(bench.vault->confirmRecovery(Uid, second).ok());
-        CHECK(bench.vault->confirmRecovery(Uid, second).result == Result::NotFound);
+        CHECK(bench.vault->confirmRecovery(Uid, second).ok()); // the page did not hear the answer
         CHECK(bench.letsIn(std::string(second.text())) && !bench.letsIn(std::string(first.text())));
         // the store changed under it
         CHECK(bench.vault->beginRecovery(Uid, pin("1111"), first).ok());

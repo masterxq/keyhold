@@ -1,0 +1,42 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Creates the default wallet with a password (empty: without) the way the PAM module of KWallet does, on a bus of its
+own, so that no dialog is needed.   make-wallet <password>"""
+import hashlib
+import os
+import socket
+import subprocess
+import sys
+import time
+
+SIZE, ROUNDS = 56, 50000
+folder = os.path.expanduser("~/.local/share/kwalletd")
+wallet, salt_file = folder + "/kdewallet.kwl", folder + "/kdewallet.salt"
+os.makedirs(folder, mode=0o700, exist_ok=True)
+if os.path.exists(wallet):
+    os.remove(wallet)
+salt = os.urandom(SIZE)
+with open(os.open(salt_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
+    f.write(salt)
+key = hashlib.pbkdf2_hmac("sha512", sys.argv[1].encode(), salt, ROUNDS, SIZE)
+read, write = os.pipe()
+os.write(write, key)
+os.close(write)
+listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+listener.bind("\0make-wallet-%d" % os.getpid())
+listener.listen(1)
+env = dict(os.environ, PAM_KWALLET5_LOGIN="1", QT_QPA_PLATFORM="offscreen")
+env.pop("DBUS_SESSION_BUS_ADDRESS", None)
+p = subprocess.Popen(["dbus-run-session", "--", "ksecretd", "--pam-login", str(read), str(listener.fileno())], env=env,
+                     pass_fds=(read, listener.fileno()), start_new_session=True, stderr=subprocess.DEVNULL)
+os.close(read)
+with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+    s.connect(listener.getsockname())
+for _ in range(100):
+    if os.path.exists(wallet) and os.path.getsize(wallet) >= 60:
+        break
+    time.sleep(0.1)
+time.sleep(0.3)
+os.killpg(p.pid, 15)
+p.wait()
+sys.exit(0 if os.path.exists(wallet) else 1)

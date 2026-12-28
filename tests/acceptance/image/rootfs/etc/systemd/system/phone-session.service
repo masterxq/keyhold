@@ -1,0 +1,13 @@
+[Unit]
+Description=Plasma Mobile session of the test phone
+After=dbus.service systemd-logind.service systemd-user-sessions.service polkit.service
+Wants=dbus.service systemd-logind.service
+
+[Service]
+User=phone
+PAMName=phone-session
+WorkingDirectory=/home/phone
+Environment=XDG_SESSION_TYPE=wayland XDG_SESSION_CLASS=user XDG_CURRENT_DESKTOP=KDE XDG_SESSION_DESKTOP=KDE
+ExecStart=/usr/bin/startplasmamobile
+StandardOutput=journal
+StandardError=journal

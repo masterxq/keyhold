@@ -30,6 +30,7 @@ wallet password lies unprotected in the root-only store and is answered at once,
 | prompt agent | user session, drawn by the shell | keyholdd, system bus |
 | ksecretd (patched) | user session | keyholdd, system bus |
 | `keyholdctl` | user or root; `recover` works offline without the service | keyholdd, or a copy of the store |
+| `keyhold-first-unlock` | user session; starts the programs that waited for the first unlock ([autostart.md](autostart.md)) | the user manager, keyholdd, the lock screen |
 
 The PIN and all secrets travel through file descriptors or the unlock socket, never as D-Bus arguments, command line,
 environment or log text. A descriptor handed to keyholdd is a pipe, socket or memfd that delivers the text and then end of

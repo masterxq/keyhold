@@ -2,5 +2,10 @@
 set -e
 if [ "$1" = configure ]; then
 	pam-auth-update --package
+	# a session that runs already holds nothing back
+	if [ -d /run/systemd/system ]; then
+		deb-systemd-invoke --user daemon-reload || true
+		deb-systemd-invoke --user start keyhold-first-unlock.service || true
+	fi
 fi
 #DEBHELPER#

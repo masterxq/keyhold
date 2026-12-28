@@ -1,0 +1,13 @@
+[Unit]
+Description=Programs that start after the first unlock
+Documentation=https://github.com/masterxq/keyhold/blob/main/docs/autostart.md
+# its generator adds it to graphical-session.target
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=@CMAKE_INSTALL_FULL_LIBEXECDIR@/keyhold/keyhold-first-unlock
+Restart=on-failure
+RestartSec=1s
+Slice=background.slice

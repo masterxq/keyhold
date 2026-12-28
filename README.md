@@ -6,6 +6,7 @@ is a backend for it.
 - The PIN is known to the backend alone: nothing on the disk allows to check a guess, not even `/etc/shadow`. (The software
   backend, for machines without such hardware, cannot promise that.)
 - The wallet opens with the first unlock after boot.
+- Programs that start by themselves wait for that unlock, except the ones a user would miss before it (calls, messages, alarms).
 - An application gets its keys only after a fresh fingerprint or PIN, in a prompt drawn by the shell.
 - A recovery code on paper opens everything when the hardware fails, on another device, and without this software. It is also
   the login when the PIN cannot be checked.
@@ -16,6 +17,7 @@ In development. Runs on Debian testing with Plasma 6.
 
 - [applications.md](docs/applications.md): a key for your application, with a complete example
 - [interfaces.md](docs/interfaces.md): the parts and their contract
+- [autostart.md](docs/autostart.md): programs that wait for the first unlock, and the list of those that do not
 - [store.md](docs/store.md): the file format, and recovering by hand
 - [backend.md](docs/backend.md): the backend protocol, and how to add a backend
 - [simulator.md](docs/simulator.md): hardware with faults on command, for tests

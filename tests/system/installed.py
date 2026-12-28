@@ -2,8 +2,10 @@
 """The installed package under systemd; see package.sh."""
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 from harness import APPS, HERE, PIN, WALLET, Agent, Process, check, equal, error, install, wait_for
@@ -55,6 +57,37 @@ with open("/etc/pam.d/common-auth") as file:
 order = [next(word for word in line if word.startswith("pam_")) + (" prepare" if "prepare" in line else "") for line in lines]
 equal(order, ["pam_keyhold.so", "pam_unix.so", "pam_deny.so", "pam_permit.so", "pam_exec.so", "pam_keyhold.so prepare"])
 print("ok     pam-auth-update")
+
+# which programs wait: the lists of the package, a device and an administrator
+with tempfile.TemporaryDirectory() as folder:
+    def write(path, text=""):
+        path = os.path.join(folder, path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as file:
+            file.write(text)
+
+    def held():
+        shutil.rmtree(f"{folder}/out", ignore_errors=True)
+        run("/usr/lib/systemd/user-generators/keyhold-autostart-generator", f"{folder}/out", "/nonexistent", "/nonexistent",
+            env={"HOME": f"{folder}/home", "XDG_CONFIG_DIRS": f"{folder}/xdg", "KEYHOLD_ACCOUNTS": f"{folder}/accounts",
+                 "KEYHOLD_AUTOSTART": f"{folder}/etc:{folder}/usr:/usr/lib/keyhold/autostart.d"})
+        check(os.path.islink(f"{folder}/out/graphical-session.target.wants/keyhold-first-unlock.service"), "the service that starts them")
+        return sorted(name[:-2] for name in os.listdir(f"{folder}/out") if name.endswith(".d") and name != "keyhold-first-unlock.service.d")
+
+    for name in ("xdg/autostart/org.kde.modem.daemon", "xdg/autostart/org.test.a-b_c", "xdg/autostart/org.test.phone", "home/.config/autostart/own app"):
+        write(name + ".desktop")
+    equal(held(), [], "an account that is not set up")
+    write("accounts/%d" % os.getuid())
+    services = ["contactstore-session.service", "postlingd.service"]
+    others = ["app-org.test.a\\x2db_c@autostart.service", "app-own\\x20app@autostart.service"]
+    equal(held(), sorted(others + ["app-org.test.phone@autostart.service"] + services), "the list of the package")
+    write("usr/50-device.conf", "# telephone\nStart=org.test.phone other\nWait=mail.service ../bad.service\n")
+    equal(held(), sorted(others + ["mail.service"] + services), "a device adds to it")
+    write("etc/50-device.conf", "Wait=chat.service\n")
+    equal(held(), sorted(others + ["app-org.test.phone@autostart.service", "chat.service"] + services), "an administrator replaces a file")
+    write("etc/10-default.conf", "")
+    equal(len(held()), 5, "also the one of the package")
+print("ok     programs that wait for the first unlock")
 os.makedirs("/etc/keyhold", exist_ok=True)
 with open("/etc/keyhold/keyhold.conf", "w") as file:
     file.write("Agents=/usr/bin/testagent\nWallets=/usr/bin/testwallet\nUnlockers=/usr/bin/testgreeter\n")

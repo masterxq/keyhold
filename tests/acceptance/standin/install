@@ -1,0 +1,59 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Puts the stand-ins in the place of parts that are not there yet.   install [service] [wallet] [ui] [MISTAKE=<name>]
+set -e
+HERE=/acceptance/standin
+for part in "$@"; do
+case $part in
+MISTAKE=*) echo "$part" >> /etc/keyhold-standin ;;
+esac
+done
+for part in "$@"; do
+case $part in
+service)
+	cat > /etc/dbus-1/system.d/keyhold-standin.conf <<-X
+	<busconfig><policy user="root"><allow own="io.github.masterxq.Keyhold1"/><allow send_interface="io.github.masterxq.Keyhold1.Agent"/><allow send_interface="org.freedesktop.DBus.Introspectable"/></policy>
+	<policy context="default"><allow send_destination="io.github.masterxq.Keyhold1"/></policy></busconfig>
+	X
+	cat > /etc/systemd/system/keyhold.service <<-X
+	[Unit]
+	Description=Stand-in for keyhold
+	[Service]
+	Type=dbus
+	BusName=io.github.masterxq.Keyhold1
+	ExecStart=/usr/bin/python3 $HERE/keyholdd.py
+	Restart=$(grep -q stays-dead /etc/keyhold-standin 2>/dev/null && echo no || echo on-failure)
+	RestartSec=0.2
+	[Install]
+	WantedBy=multi-user.target
+	X
+	module=/usr/local/lib/acceptance/pam_standin.so
+	sed -i "0,/^auth/s,^auth,auth [success=2 ignore=ignore default=die] $module\n&," /etc/pam.d/common-auth
+	sed -i "/^auth.*pam_permit/a auth optional $module prepare" /etc/pam.d/common-auth
+	sed -i "0,/^password/s,^password,password [success=2 ignore=ignore default=die] $module\n&," /etc/pam.d/common-password
+	systemctl daemon-reload; systemctl reload dbus; systemctl enable -q --now keyhold.service ;;
+wallet)
+	mkdir -p /usr/local/share/dbus-1/services
+	secrets=org.freedesktop.secrets
+	if grep -q no-activation /etc/keyhold-standin 2>/dev/null; then secrets=; fi
+	for name in $secrets org.kde.secretservicecompat org.freedesktop.impl.portal.desktop.kwallet; do
+		printf '[D-BUS Service]\nName=%s\nExec=/usr/bin/python3 %s/ksecretd.py\n' $name $HERE > /usr/local/share/dbus-1/services/$name.service
+	done ;;
+ui)
+	python3 $HERE/lockscreen.py
+	cat > /etc/systemd/user/standin-prompt.service <<-X
+	[Unit]
+	After=plasma-plasmashell.service
+	[Service]
+	ExecStart=/usr/bin/python3 $HERE/ui.py agent
+	Restart=on-failure
+	RestartSec=0.5
+	X
+	mkdir -p /etc/systemd/user/plasma-core.target.wants
+	ln -sf ../standin-prompt.service /etc/systemd/user/plasma-core.target.wants/
+	for page in change-pin recovery restore setup new-pin; do
+		printf '#!/bin/sh\nexec /usr/bin/python3 %s/ui.py %s\n' $HERE $page > /usr/local/bin/open-$page
+		chmod +x /usr/local/bin/open-$page
+	done ;;
+esac
+done

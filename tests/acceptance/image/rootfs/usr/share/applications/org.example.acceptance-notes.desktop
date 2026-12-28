@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Acceptance Notes
+Exec=/usr/bin/acceptance-notes
+Icon=knotes

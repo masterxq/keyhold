@@ -1,0 +1,5 @@
+# As on the phone: the session starts by itself and is locked from the start.
+[Daemon]
+LockOnStart=true
+Autolock=false
+LockGrace=0

@@ -1,0 +1,40 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Sets up the installed keyhold package for the tests: simulated hardware, where to crash, and, as long as parts of the
+# desktop are stand-ins, these as allowed programs.   real [stand-in parts...]
+set -e
+install -D -m 755 /debs/keyhold-simulator /usr/libexec/keyhold/keyhold-simulator
+cat > /etc/systemd/system/keyhold-simulator.service <<X
+[Unit]
+Before=keyhold.service
+[Service]
+ExecStartPre=/bin/mkdir -p /run/keyhold/backend /var/lib/keyhold-simulator
+ExecStartPre=/bin/chmod 700 /run/keyhold/backend /var/lib/keyhold-simulator
+ExecStart=/usr/libexec/keyhold/keyhold-simulator /run/keyhold/backend/simulator.sock /var/lib/keyhold-simulator /run/keyhold-simulator.sock
+[Install]
+WantedBy=multi-user.target
+X
+mkdir -p /etc/keyhold
+for unit in keyhold keyhold-account@; do
+	mkdir -p /etc/systemd/system/$unit.service.d
+	printf '[Service]\nEnvironment=KEYHOLD_CRASH_FILE=/run/keyhold-crash-at\nReadWritePaths=/run\n' > /etc/systemd/system/$unit.service.d/crash.conf
+done
+echo Backend=simulator > /etc/keyhold/keyhold.conf
+python=$(readlink -f /usr/bin/python3)
+case " $* " in *" ui "*) printf 'Agents=%s\nSetups=%s\n' "$python" "$python" >> /etc/keyhold/keyhold.conf ;; esac
+case " $* " in *" wallet "*) echo "Wallets=$python" >> /etc/keyhold/keyhold.conf ;; esac
+# as on a phone with a fingerprint reader: a profile in front that passes when no finger is allowed for the service
+cat > /usr/share/pam-configs/acceptance-finger <<X
+Name: Fingerprint for administrator prompts
+Default: yes
+Priority: 270
+Auth-Type: Primary
+Auth:
+	[success=ignore default=1]	pam_deny.so
+	[success=end default=ignore]	pam_fprintd.so max-tries=3 timeout=10
+X
+DEBIAN_FRONTEND=noninteractive pam-auth-update --package
+grep -q pam_keyhold /etc/pam.d/common-auth || { echo "the package is not in the PAM stack"; exit 1; }
+systemctl daemon-reload
+systemctl enable -q --now keyhold-simulator.service
+systemctl restart keyhold.service

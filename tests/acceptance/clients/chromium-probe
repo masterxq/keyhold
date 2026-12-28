@@ -1,0 +1,86 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Chromium and its cookie key. Prints one JSON line.
+   chromium-probe write           stores a cookie that survives a restart
+   chromium-probe read [seconds]  starts the browser, waits for its cookies: ok, missing (signed out) or timeout
+Chromium reads its cookies only after the wallet answered or was given up, so `ms` is the time the wallet took."""
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+import urllib.request
+
+import websocket
+
+PROFILE, PORT = os.path.expanduser("~/chromium-probe"), 9333
+mode, patience = sys.argv[1], float(sys.argv[2]) if len(sys.argv) > 2 else 60
+for lock in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
+    if os.path.lexists(os.path.join(PROFILE, lock)):
+        os.remove(os.path.join(PROFILE, lock))
+start = time.monotonic()
+log = open("/tmp/chromium-%s.log" % mode, "w")
+browser = subprocess.Popen(
+    ["chromium", "--no-sandbox", "--user-data-dir=" + PROFILE, "--remote-debugging-port=%d" % PORT, "--no-first-run",
+     "--remote-allow-origins=*", "--ozone-platform=wayland", "--disable-gpu", "--enable-logging=stderr", "about:blank"],
+    stdout=log, stderr=log)
+
+
+def out(result, **more):
+    print(json.dumps({"result": result, "ms": round((time.monotonic() - start) * 1000), **more}), flush=True)
+
+
+def prefix():
+    """v11: encrypted with the key in the wallet, v10: with a key everybody knows."""
+    copy = "/tmp/cookies-copy"
+    source = os.path.join(PROFILE, "Default", "Cookies")
+    if not os.path.exists(source):
+        return ""
+    shutil.copy(source, copy)
+    row = sqlite3.connect(copy).execute("select encrypted_value from cookies where name='acceptance'").fetchone()
+    return row[0][:3].decode("latin1") if row else ""
+
+
+address = None
+while address is None and time.monotonic() - start < patience:
+    try:
+        address = json.load(urllib.request.urlopen("http://127.0.0.1:%d/json/version" % PORT, timeout=2))["webSocketDebuggerUrl"]
+    except OSError:
+        time.sleep(0.05)
+if address is None:
+    out("timeout", error="no window")
+    browser.kill()
+    sys.exit(1)
+ready = round((time.monotonic() - start) * 1000)
+ws = websocket.create_connection(address, timeout=max(1, patience - (time.monotonic() - start)))
+
+
+def call(number, method, **params):
+    ws.send(json.dumps({"id": number, "method": method, "params": params}))
+    while True:
+        answer = json.loads(ws.recv())
+        if answer.get("id") == number:
+            return answer
+
+
+try:
+    if mode == "write":
+        call(1, "Storage.setCookies", cookies=[{"name": "acceptance", "value": "signed-in", "domain": "example.org",
+                                                "path": "/", "expires": time.time() + 9e6}])
+    cookies = call(2, "Storage.getCookies")["result"]["cookies"]
+    found = [c["value"] for c in cookies if c["name"] == "acceptance"]
+    result = ("ok" if found == ["signed-in"] else "missing")
+    took = round((time.monotonic() - start) * 1000)
+    if mode == "write":
+        time.sleep(1)
+    call(3, "Browser.close")
+except (websocket.WebSocketException, OSError) as e:
+    result, took = "timeout", round((time.monotonic() - start) * 1000)
+    browser.kill()
+try:
+    browser.wait(35)
+except subprocess.TimeoutExpired:
+    browser.kill()
+print(json.dumps({"result": result, "ms": took, "window_ms": ready, "stored_as": prefix()}), flush=True)

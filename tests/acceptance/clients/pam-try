@@ -1,0 +1,53 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Tries texts through PAM, line by line from stdin.   pam-try <service> <user> [remote host]
+   {"result": "ok", "answers": [[return value of PAM, seconds, messages], ...]}"""
+import ctypes
+import json
+import sys
+import time
+
+pam, libc = ctypes.CDLL("libpam.so.0"), ctypes.CDLL("libc.so.6")
+libc.calloc.restype = libc.strdup.restype = ctypes.c_void_p
+
+
+class Message(ctypes.Structure):
+    _fields_ = [("style", ctypes.c_int), ("text", ctypes.c_char_p)]
+
+
+class Response(ctypes.Structure):
+    _fields_ = [("text", ctypes.c_void_p), ("code", ctypes.c_int)]
+
+
+FUNCTION = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.POINTER(Message)),
+                            ctypes.POINTER(ctypes.POINTER(Response)), ctypes.c_void_p)
+
+
+class Conversation(ctypes.Structure):
+    _fields_ = [("function", FUNCTION), ("data", ctypes.c_void_p)]
+
+
+def once(text):
+    said = []
+
+    def talk(count, messages, responses, _):
+        block = ctypes.cast(libc.calloc(count, ctypes.sizeof(Response)), ctypes.POINTER(Response))
+        for i in range(count):
+            if messages[i].contents.style in (1, 2):
+                block[i].text = libc.strdup(text.encode())
+            else:
+                said.append(messages[i].contents.text.decode())
+        responses[0] = block
+        return 0
+    function = FUNCTION(talk)
+    handle, conversation = ctypes.c_void_p(), Conversation(function, None)
+    begin = time.monotonic()
+    pam.pam_start(sys.argv[1].encode(), sys.argv[2].encode(), ctypes.byref(conversation), ctypes.byref(handle))
+    if len(sys.argv) > 3:
+        pam.pam_set_item(handle, 4, ctypes.c_char_p(sys.argv[3].encode()))
+    result = pam.pam_authenticate(handle, 0)
+    pam.pam_end(handle, result)
+    return [result, round(time.monotonic() - begin, 2), said]
+
+
+print(json.dumps({"result": "ok", "answers": [once(x) for x in sys.stdin.read().splitlines()]}))

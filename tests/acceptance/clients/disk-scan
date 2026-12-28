@@ -1,0 +1,27 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Looks in the files named on stdin for something a PIN can be checked with.   disk-scan <PIN> <code> [old hash]"""
+import ctypes
+import json
+import re
+import sys
+
+crypt = ctypes.CDLL("libcrypt.so.1").crypt
+crypt.restype = ctypes.c_char_p
+pin, code, old = sys.argv[1].encode(), sys.argv[2], sys.argv[3].encode() if len(sys.argv) > 3 else None
+codes = {code.encode(), code.replace("-", "").encode()}
+found, seen = [], 0
+for path in sys.stdin.read().splitlines():
+    try:
+        data = open(path, "rb").read()
+    except OSError:
+        continue
+    seen += 1
+    if old and old in data:
+        found.append([path, "the hash of the old PIN"])
+    if any(c in data for c in codes):
+        found.append([path, "the recovery code"])
+    for text in set(re.findall(rb"\$(?:y|gy|7|6|5|1|2[aby])\$[./A-Za-z0-9$=,]{20,120}", data)):
+        if crypt(pin, text) == text:
+            found.append([path, "a hash of the PIN"])
+print(json.dumps({"files": seen, "found": found}))

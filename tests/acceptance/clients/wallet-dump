@@ -1,0 +1,61 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Opens a copy of the default wallet with a password, away from the session, and prints what is in it.
+   wallet-dump <password> [folder with kdewallet.kwl]     {"opens": bool, "entries": {label: secret}}"""
+import hashlib
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+INNER = """
+import json, sys, time, gi
+gi.require_version('Secret', '1')
+from gi.repository import Secret, Gio
+bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+for _ in range(100):
+    try:
+        service = Secret.Service.get_sync(Secret.ServiceFlags.OPEN_SESSION | Secret.ServiceFlags.LOAD_COLLECTIONS, None)
+        if service.get_collections():
+            break
+    except Exception:
+        pass
+    time.sleep(0.05)
+out = {'opens': False, 'entries': {}}
+for c in service.get_collections():
+    if c.get_label() == 'kdewallet' and not c.get_locked():
+        out['opens'] = True
+        c.load_items_sync(None)
+        for i in c.get_items():
+            i.load_secret_sync(None)
+            v = i.get_secret()
+            out['entries'][i.get_label()] = v.get_text() if v else None
+print(json.dumps(out))
+"""
+source = sys.argv[2] if len(sys.argv) > 2 else os.path.expanduser("~/.local/share/kwalletd")
+home = tempfile.mkdtemp()
+folder = home + "/.local/share/kwalletd"
+shutil.copytree(source, folder)
+salt = open(folder + "/kdewallet.salt", "rb").read()
+key = hashlib.pbkdf2_hmac("sha512", sys.argv[1].encode(), salt, 50000, 56)
+read, write = os.pipe()
+os.write(write, key)
+os.close(write)
+listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+listener.bind("\0wallet-dump-%d" % os.getpid())
+listener.listen(1)
+env = {k: v for k, v in os.environ.items() if not k.startswith(("XDG_", "DBUS_", "WAYLAND"))}
+env.update(HOME=home, XDG_RUNTIME_DIR=home, PAM_KWALLET5_LOGIN="1", QT_QPA_PLATFORM="offscreen", QT_LOGGING_RULES="*=false")
+p = subprocess.Popen(["dbus-run-session", "--", "sh", "-c", "/usr/bin/ksecretd --pam-login %d %d & exec python3 -c \"$INNER\"" %
+                      (read, listener.fileno())], env=dict(env, INNER=INNER), pass_fds=(read, listener.fileno()),
+                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+    s.connect(listener.getsockname())
+line = p.stdout.readline().decode()
+os.killpg(p.pid, 15)
+shutil.rmtree(home, ignore_errors=True)
+print(line.strip() or '{"opens": false, "entries": {}, "error": "no answer"}')

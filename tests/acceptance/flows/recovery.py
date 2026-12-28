@@ -1,0 +1,296 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""F5 (the page with the code), F17 to F20: the recovery code."""
+import re
+import time
+
+from case import case, error, expect, ok, wait_until
+from phone import PIN
+from setup import CODE, CRASH_FILE, STORE
+from vault import CREATE, GET, create
+
+BOTH = ["de_DE", "en_US"]
+NEW = "5678"
+
+
+def lose_everything(p):
+    """The hardware forgets: a repair, a reset, another phone with a copy of the data."""
+    p.hardware("wipe")
+    p.reboot()
+
+
+def code_on_screen(p, seconds=15):
+    pattern = re.compile(r"(?<![\w-])%s(?![\w-])" % CODE)
+
+    def look():
+        texts = [n["name"] or n["text"] for n in p.screen() if n["app"] != "kscreenlocker_greet"]
+        return next((m.group() for m in map(pattern.search, texts) if m), None)
+    return wait_until(look, seconds, 0.2, "a page shows the code in three groups")
+
+
+def no_code_on_screen(p, seconds):
+    try:
+        code = code_on_screen(p, seconds)
+    except AssertionError:
+        return
+    raise AssertionError("the page with the code comes although it was shown: " + code)
+
+
+@case("F17-page", "After the first PIN one page shows the code and says to write it down; no PIN, no typing it back, never again",
+      ["code-never-shown", "no-write-it-down", "asks-the-code-back", "untranslated"], BOTH, seconds=80)
+def page(bench):
+    p = bench.unlocked_phone(set_up=False)
+    code = code_on_screen(p)
+    expect(p.says(p.words("write-down")), "the page says to write it down")
+    expect(not [n for n in p.screen() if n["role"] == "password text" and n["app"] not in ("kscreenlocker_greet", "plasmashell")],
+           "the page does not ask for the PIN that was entered a moment ago")
+    p.screenshot("SETUP-4")
+    p.tap_button(p.words("next"))
+    wait_until(lambda: p.status()["set-up"], 5, 0.2, "one tap ends it, without typing the code back")
+    time.sleep(1)
+    expect(code not in " ".join(p.texts()), "the code is gone from the screen")
+    expect(p.account_accepts(code) and not p.account_accepts(PIN), "the emergency login takes the code and knows no PIN")
+    journal = p.root("journalctl -b --no-pager").stdout
+    expect(code not in journal and code.replace("-", "") not in journal, "the code is not in the journal")
+    p.reboot()
+    p.unlock()
+    no_code_on_screen(p, 5)
+
+
+@case("F17-wizard", "On a new phone the page with the code is part of setting it up", needs="packages", seconds=80, languages=BOTH)
+def wizard(bench):
+    p = bench.phone(set_up=False, session=False)
+    p.root("sed -i s/wizardRun=true/wizardRun=false/ /etc/xdg/plasmamobilerc /home/phone/.config/plasmamobilerc", check=False)
+    p.start_session()
+    p.unlock()
+    p.start("plasma-mobile-initial-start")
+    for _ in range(15):
+        try:
+            code_on_screen(p, 2)
+            break
+        except AssertionError:
+            p.tap_button(p.words("next"))
+    else:
+        raise AssertionError("setting up never shows the code")
+    expect(p.says(p.words("write-down")), "the page says to write it down")
+
+
+@case("F17-interrupted", "The phone goes off while the code is shown: the page comes back with another one and says which counts",
+      ["code-never-shown", "no-write-it-down"], seconds=80)
+def interrupted(bench):
+    p = bench.unlocked_phone(set_up=False)
+    first = code_on_screen(p)
+    p.reboot()
+    p.unlock()
+    second = code_on_screen(p)
+    expect(first != second, "it is a new code")
+    expect(p.says(p.words("only-this")), "the page says that an earlier code does not count")
+    p.tap_button(p.words("next"))
+    wait_until(lambda: p.status()["set-up"], 5, 0.2, "the set-up is done")
+    expect(p.account_accepts(second) and not p.account_accepts(first), "the second code is the right one")
+
+
+@case("F5-crash", "The service dies at any step of the set-up: the PIN or the code shown last unlocks, the wallet opens",
+      ["setup-half"], seconds=300)
+def setup_crash(bench):
+    p = bench.phone(set_up=False, session=False)
+    tried, points = [], [x for x in p.crash_points() if not x.startswith("change-pin")]
+    expect(points, "bench: the service names its steps", p.crash_points())
+    value = None
+    for point in points:
+        p.forget_everything()
+        p.root("rm -rf /home/phone/.local/share/kwalletd; echo phone:%s | chpasswd -c YESCRYPT" % PIN)
+        code = p.settings("BeginRecovery", PIN)["value"]
+        p.crash_at(point)
+        p.settings("ConfirmRecovery")
+        time.sleep(1)
+        if p.root("test -e %s && echo no || echo yes" % CRASH_FILE).stdout.strip() == "no":
+            p.root("rm -f " + CRASH_FILE)
+            continue
+        tried.append(point)
+        p.reboot(session=False)
+        answers = p.pam("login", PIN, code)
+        bench.note("%s: %s" % (point, "/".join("yes" if a[0] == 0 else "no" for a in answers)))
+        expect(0 in (answers[0][0], answers[1][0]), "%s: PIN or code gets in" % point, answers)
+        value = p.status()
+        expect(value["set-up"] == (answers[1][0] == 0), "%s: the code counts exactly if the account is set up" % point, value)
+    expect(tried, "bench: at least one step was hit", points)
+    p.start_session()
+    p.unlock()
+    ok(p.start("walletclient libsecret write a value"), "the wallet works after the last one", 15)
+
+
+@case("F18-new-code", "A new code in the settings: needs the PIN, ends the old one, and the page says so",
+      ["old-code-works", "old-code-unmentioned"], BOTH, seconds=80)
+def new_code(bench):
+    p = bench.unlocked_phone()
+    old = p.code
+    p.open_page("recovery")
+    expect(p.says(p.words("old-code"), 8), "the page says that the present code ends")
+    p.type_into(p.words("old-pin"), PIN)
+    p.screenshot("SET-3")
+    p.tap_button(p.words("do-create"))
+    new = code_on_screen(p)
+    expect(new != old, "the new code is another one")
+    p.tap_button(p.words("next"))
+    wait_until(lambda: p.account_accepts(new), 5, 0.2, "the emergency login takes the new code")
+    expect(not p.account_accepts(old), "and not the old one")
+    lose_everything(p)
+    p.unlock_with_code(new)
+    r = p.settings("Restore", old, PIN)
+    expect(r["result"] == "error" and r["error"] == "WrongCode", "the old code restores nothing", r)
+
+
+def lock_out(p):
+    """Wrong PINs until the lock screen counts down (LOCK-3)."""
+    for _ in range(12):
+        p.enter_pin("0000")
+        if p.lock_screen_says(p.words("seconds"), 5):
+            return
+    raise AssertionError("after 12 wrong PINs the lock screen names no time to wait")
+
+
+def set_new_pin(p):
+    """CODE-1: a new PIN after unlocking with the code."""
+    p.field(p.words("new-pin"), 10)
+    expect(not [n for n in p.screen() if n["role"] in ("text", "entry", "password text") and n["app"] not in ("plasmashell", "kscreenlocker_greet")
+                and (p.words("recovery").search(n["name"] + n["description"]) or p.words("old-pin").search(n["name"]))],
+           "the page asks neither for the code again nor for the old PIN")
+    p.screenshot("CODE-1")
+    p.type_into(p.words("new-pin"), NEW)
+    p.type_into(p.words("again"), NEW)
+    p.tap_button(p.words("do-change"))
+    time.sleep(1.5)
+    answers = p.pam("login", PIN, NEW)
+    expect(answers[0][0] != 0 and answers[1][0] == 0, "the new PIN counts and the old one does not", answers)
+
+
+@case("F19-forgotten", "PIN forgotten: from the lock screen to the code, and on the next page to a new PIN; everything stays",
+      ["no-forgot-link", "no-new-pin-page", "code-twice", "pin-change-forgets-keys", "lockout-stays"], BOTH, seconds=120)
+def forgotten(bench):
+    p = bench.unlocked_phone()
+    key = create(p)
+    p.lock()
+    lock_out(p)
+    p.screenshot("LOCK-3")
+    p.tap_button(p.words("forgotten"))
+    wait_until(p.letters, 5, 0.1, "the code is asked for, with letters")
+    p.screenshot("LOCK-4")
+    time.sleep(0.5)
+    p.call("text", p.code, 0.1)
+    p.call("key", "Return")
+    wait_until(lambda: not p.locked(), 15, 0.1, "the code unlocks although the PIN is locked out")
+    set_new_pin(p)
+    p.reboot()
+    p.unlock(NEW)
+    job = p.start(GET)
+    p.prompt_pin(NEW)
+    expect(ok(job, "the application gets its key with the new PIN", 5)["key"] == key, "it is the same key")
+    expect(p.account_accepts(p.code), "the code stays the same")
+
+
+@case("F19-restore", "The hardware forgot everything: the code and a new PIN bring back wallet and keys",
+      ["restores-everything", "problem-always", "code-leaves-wallet-closed"], seconds=100)
+def restore(bench):
+    p = bench.unlocked_phone()
+    key = create(p)
+    create(p, "acceptance-bank create once 'Only here' --not-recoverable")
+    ok(p.start("walletclient libsecret write a value"), "a program stores a value", 15)
+    time.sleep(6)
+    expect(p.status()["problem"] == "", "nothing is offered while nothing is lost", p.status())
+    lose_everything(p)
+    p.unlock_with_code()
+    r = ok(p.start("walletclient libsecret read a"), "the wallet opens with the code", 10)
+    expect(r["value"] == "value", "with its content", r)
+    expect(p.status()["problem"] == "lost", "the loss is known", p.status())
+    set_new_pin(p)
+    job = p.start(GET)
+    p.prompt_pin(NEW)
+    expect(ok(job, "the application gets its key", 5)["key"] == key, "it is the same key")
+    r = p.start("acceptance-bank get once 'Only here'").result(5)
+    expect(r and r.get("error") == "KeyLost", "a key that must not be recoverable stays lost", r)
+    p.lock()
+    p.unlock(NEW)
+    expect(p.status()["problem"] == "", "nothing is left for the user to do", p.status())
+
+
+@case("F19-typing", "Typing the code: small letters, blanks and look-alikes are fine, a typing error is one and locks nobody out",
+      ["typing-errors-unseen", "code-in-capitals-only"], seconds=90)
+def typing(bench):
+    p = bench.unlocked_phone()
+    code = p.code
+    same = code.lower().replace("0", "o").replace("1", "l")
+    for text in (same.replace("-", " "), same.replace("-", "")):
+        expect(p.settings("CheckCode", text)["value"], "small letters, blanks, o and l are the same code", text)
+    wrong = code[:-1] + ("2" if code[-1] != "2" else "3")
+    swapped = code[1] + code[0] + code[2:]
+    expect(not p.settings("CheckCode", wrong)["value"], "a wrong character is found")
+    expect(swapped == code or not p.settings("CheckCode", swapped)["value"], "two swapped characters are an error")
+    p.hardware("tee off")
+    p.reboot()
+    for _ in range(3):
+        try:
+            p.unlock_with_code(wrong, 4)
+        except AssertionError:
+            continue
+        raise AssertionError("a wrong code unlocks")
+    p.unlock_with_code(same)
+
+
+@case("F19-wrong-code", "A code of another phone unlocks and restores nothing", ["any-code", "any-code-unlocks"], seconds=80)
+def wrong_code(bench):
+    p = bench.unlocked_phone()
+    create(p)
+    body = "ABCD-EFGH-JKM"
+    foreign = next(body + c for c in "0123456789ABCDEFGHJKMNPQRSTVWXYZ" if p.settings("CheckCode", body + c)["value"])
+    expect(p.pam("login", foreign)[0][0] != 0, "a well formed but foreign code does not log in")
+    lose_everything(p)
+    p.unlock_with_code()
+    r = p.settings("Restore", foreign, PIN)
+    expect(r["result"] == "error" and r["error"] == "WrongCode", "nor does it restore", r)
+    r = p.start(GET).result(4)
+    expect(not r or r["result"] == "error", "the key is not handed out", r)
+
+
+@case("F20-lost", "A lost key is told as lost and never replaced quietly", ["lost-looks-missing", "lost-silently-new"], seconds=80)
+def lost(bench):
+    p = bench.unlocked_phone()
+    key = create(p)
+    create(p, "acceptance-bank create once 'Only here' --not-recoverable")
+    lose_everything(p)
+    p.unlock_with_code()
+    restored = p.settings("Restore", p.code, PIN)
+    expect(restored["result"] == "ok" and restored["value"]["not-restored"] == 1, "one of the two keys comes back", restored)
+    get, make = GET.replace("vault", "once"), CREATE.replace("vault", "once")
+    error(p.start(get), "KeyLost", "a lost key", 10)
+    error(p.start(make), ("Exists", "KeyLost"), "a new key in the place of the lost one, without saying so", 10)
+    p.no_prompt()
+    listed = ok(p.start("acceptance-bank list --background"), "the application lists its keys")["keys"]
+    expect(listed["once"]["lost"] and not listed["vault"]["lost"], "the list says which one is lost", listed)
+    job = p.start(make + " --replace-lost")
+    p.prompt_pin(PIN)
+    fresh = ok(job, "a new key, asked for in so many words", 10)["key"]
+    expect(fresh != key, "it is a new one")
+
+
+@case("F19-offline", "With a copy of the store and the code, keyholdctl gives back the keys without phone, service and hardware",
+      needs="service", seconds=60)
+def offline(bench):
+    p = bench.unlocked_phone()
+    key = create(p)
+    create(p, "acceptance-bank create once 'Only here' --not-recoverable")
+    p.root("install -o phone -m 600 %s/%d.json /home/phone/copy.json; systemctl mask --now --runtime keyhold.service" % (STORE, p.uid),
+           check=False)
+    p.hardware("tee off")
+
+    def recover(code, options):
+        return p.user("keyholdctl recover copy.json " + options, stdin=code + "\n", check=False)
+    bank = "--key org.example.acceptance-bank "
+    r = recover(p.code, bank + "vault")
+    expect(r.stdout.strip().endswith(key), "the code gives the key of the application", r.stdout[-80:] + r.stderr[-300:])
+    wallet = recover(p.code, "--wallet")
+    expect(wallet.returncode == 0 and wallet.stdout.strip(), "and the password of the wallet", wallet.stderr)
+    expect(recover(p.code, bank + "once").returncode != 0, "a key that must not be recoverable is not in it")
+    body = "ABCD-EFGH-JKM"
+    codes = [body + c for c in "0123456789ABCDEFGHJKMNPQRSTVWXYZ"]
+    bad = [recover(c, "--wallet") for c in (codes[0], codes[7])]
+    expect(all(r.returncode != 0 and not r.stdout.strip() for r in bad), "another code gives nothing")

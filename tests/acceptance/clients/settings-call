@@ -1,0 +1,35 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""One call to the settings interface of keyhold; secrets come line by line on stdin and go on through descriptors.
+   settings-call <method>"""
+import json
+import os
+import sys
+
+import dbus
+
+NAME, PATH = "io.github.masterxq.Keyhold1", "/io/github/masterxq/Keyhold1"
+SIGNATURES = {"GetStatus": "", "ChangePin": "hh", "BeginRecovery": "h", "ConfirmRecovery": "", "BeginPreparedSetup": "", "CancelRecovery": "",
+              "CheckCode": "h", "Restore": "hh", "StartOver": "h", "GetPassword": ""}
+
+
+def give(text):
+    read, write = os.pipe()
+    os.write(write, text.encode())
+    os.close(write)
+    return dbus.types.UnixFd(read)
+
+
+method = sys.argv[1]
+lines = sys.stdin.read().split("\n")
+arguments = [give(lines[i]) for i in range(SIGNATURES[method].count("h"))]
+bus = dbus.SystemBus()
+interface = NAME + (".Wallet" if method == "GetPassword" else ".Settings")
+try:
+    answer = bus.call_blocking(NAME, PATH, interface, method, SIGNATURES[method], arguments, timeout=60)
+    if isinstance(answer, dbus.types.UnixFd):
+        with os.fdopen(answer.take()) as f:
+            answer = f.read()
+    print(json.dumps({"result": "ok", "value": answer}))
+except dbus.DBusException as e:
+    print(json.dumps({"result": "error", "error": e.get_dbus_name().rsplit(".", 1)[-1], "message": e.get_dbus_message()}))

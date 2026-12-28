@@ -63,6 +63,13 @@ add_executable(keyholdd src/daemon/main.cpp src/daemon/config.cpp src/daemon/ide
 target_link_libraries(keyholdd PRIVATE keyholdvault Qt6::DBus Threads::Threads)
 install(TARGETS keyholdd DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/keyhold)
 
+set(PAM_MODULE_DIR "${CMAKE_INSTALL_LIBDIR}/security" CACHE STRING "Where PAM looks for its modules")
+add_library(pam_keyhold MODULE src/pam/pam_keyhold.c)
+set_target_properties(pam_keyhold PROPERTIES PREFIX "" C_VISIBILITY_PRESET default)
+target_compile_definitions(pam_keyhold PRIVATE _GNU_SOURCE)
+target_link_libraries(pam_keyhold PRIVATE ${PAM_LIBRARY})
+install(TARGETS pam_keyhold DESTINATION ${PAM_MODULE_DIR})
+
 # the Android logic over exchangeable devices
 add_library(keyholdtee STATIC src/tee/teebackend.cpp)
 target_include_directories(keyholdtee PUBLIC src/tee)

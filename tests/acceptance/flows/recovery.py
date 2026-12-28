@@ -81,7 +81,7 @@ def wizard(bench):
     p = bench.phone(set_up=False, session=False)
     start_wizard(p)
     p.unlock()
-    p.start("plasma-mobile-initial-start")
+    # Plasma Mobile starts it itself
 
     def shown():
         expect(not password_fields(p), "no page asks for the PIN again", password_fields(p))
@@ -108,7 +108,7 @@ def new_pin(bench):
     p = bench.phone(prepare=["passwd -d phone", "sed -i s/LockOnStart=true/LockOnStart=false/ /etc/xdg/kscreenlockerrc"], set_up=False, session=False)
     start_wizard(p)
     expect(not p.locked(), "nobody has to know a PIN to get in")
-    p.start("plasma-mobile-initial-start")
+    # Plasma Mobile starts it itself
     next_until(p, lambda: password_fields(p), "setting up never asks for a PIN")
     p.screenshot("SETUP-1")
     p.type_into(re.compile("^PIN$"), NEW)
@@ -276,12 +276,15 @@ def early_return(bench):
         expect("too soon" not in p.root("journalctl -b --no-pager").stdout, "no login was tried within the waiting time")
 
     # the user goes to the code after a wrong PIN
+    time.sleep(1.5)  # a lock right after the unlock is lost
     p.lock()
+    p.open_keypad()
+    way_out = next(n for n in p.screen("kscreenlocker_greet") if "button" in n["role"] and p.words("forgotten").search(n["name"]))
     p.enter_pin("0000")
     expect(p.lock_screen_says(p.words("wrong"), 6), "a wrong PIN is told")
     begin = time.monotonic()
-    p.tap_button(p.words("forgotten"))
-    wait_until(p.letters, 2, 0.02, "the code is asked for, with letters")
+    p.tap_on(way_out["rect"])
+    time.sleep(0.5)
     code_at_once(begin)
     p.tap_button(p.words("later"), seconds=10)
     # the lock screen goes there itself when the PIN cannot be checked

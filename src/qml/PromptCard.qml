@@ -52,11 +52,14 @@ FocusScope {
 
     function takeFocus(): void {
         (textField.visible ? textField : root).forceActiveFocus();
+        if (textField.visible) {
+            Qt.inputMethod.show(); // also when the last thing used was not the touchscreen
+        }
     }
 
     onModeChanged: {
         error = "";
-        takeFocus();
+        Qt.callLater(takeFocus); // once the field is visible
     }
 
     function add(character: string): void {

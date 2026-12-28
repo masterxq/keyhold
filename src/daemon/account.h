@@ -8,16 +8,16 @@ namespace keyhold
 {
 enum class AccountState { Unknown, NoPassword, HasPassword };
 
-/// The password of the account, as the login sees it.
+/// The account as the system knows it, in /etc/shadow.
 class Account
 {
 public:
     virtual ~Account() = default;
     virtual AccountState state(uint32_t uid) = 0;
     /// Ok, WrongPin or Unavailable.
-    virtual wire::Status check(uint32_t uid, const Secret &pin) = 0;
-    /// The same; Unavailable also when it is not known whether it happened.
-    virtual wire::Status change(uint32_t uid, const Secret &old, const Secret &pin) = 0;
+    virtual wire::Status check(uint32_t uid, const Secret &password) = 0;
+    /// Puts this hash in place of the password, also in the copies the system keeps, unless it is there already.
+    virtual wire::Status setLogin(uint32_t uid, const std::string &hash) = 0;
 };
 
 /// Asks keyhold-account.
@@ -29,8 +29,8 @@ public:
     {
     }
     AccountState state(uint32_t uid) override;
-    wire::Status check(uint32_t uid, const Secret &pin) override;
-    wire::Status change(uint32_t uid, const Secret &old, const Secret &pin) override;
+    wire::Status check(uint32_t uid, const Secret &password) override;
+    wire::Status setLogin(uint32_t uid, const std::string &hash) override;
 
 private:
     std::string m_path;

@@ -3,58 +3,40 @@
 
 #include "channel.h"
 
-#include <QDeadlineTimer>
 #include <QObject>
+#include <QPointer>
 #include <QSocketNotifier>
 #include <QTimer>
 
-#include <deque>
 #include <functional>
-#include <map>
 
 namespace keyhold
 {
-/// Takes the PINs pam_keyhold hands over, from anyone about himself and from root about anyone, and passes them on one
-/// at a time.
-///
-/// Nobody gets to guess here faster than at the login: a wrong PIN is followed by a pause. So that a program sending
-/// wrong ones all the time does not hold up the real one, the lock screens have a line of their own, with pauses of
-/// its own, and it comes first. Only root waits for nothing.
+/// Takes the requests of pam_keyhold: from root about anyone, from a lock screen about its user, from nobody else. So no
+/// other program gets to try PINs here, or to use up the tries. "Working" goes back at once, as the check may take a
+/// while and the login wants to know whether anyone is there; then the result.
 class UnlockSocket : public QObject
 {
     Q_OBJECT
 public:
-    /// The attempt: check the PIN of the user and call back with whether it was wrong.
-    struct Pins {
-        Secret pin;
-        std::optional<Secret> before; ///< of a PIN that was just changed
+    struct Reply {
+        wire::Status status = wire::Status::Unavailable;
+        uint32_t seconds = 0;
     };
-    using Attempt = std::function<void(uint32_t uid, Pins pins, std::function<void(bool wrong)> done)>;
-    using IsLockScreen = std::function<bool(const Peer &peer, int fd)>;
+    using Handler = std::function<void(uint32_t uid, wire::Message request, std::function<void(Reply)> reply)>;
+    using IsLockScreen = std::function<bool(const Peer &peer)>;
 
-    UnlockSocket(Fd listener, IsLockScreen isLockScreen, Attempt attempt, QObject *parent = nullptr);
+    UnlockSocket(Fd listener, IsLockScreen isLockScreen, Handler handler, QObject *parent = nullptr);
 
-    static constexpr int PauseMs = 2000;
-    static constexpr size_t MaxWaiting = 32; ///< per line and user
     static constexpr int MaxConnections = 64;
 
 private:
-    enum Line { Root, LockScreen, Others };
-    struct Waiting {
-        std::deque<Pins> pins;
-        QDeadlineTimer pause{0};
-    };
-
+    class Connection;
     void accept();
-    void receive(int fd, Peer peer, Line line);
-    void next();
 
     Fd m_listener;
     IsLockScreen m_isLockScreen;
-    Attempt m_attempt;
-    std::map<std::pair<Line, uint32_t>, Waiting> m_waiting;
-    QTimer m_retry;
-    bool m_busy = false;
+    Handler m_handler;
     int m_connections = 0;
 };
 }

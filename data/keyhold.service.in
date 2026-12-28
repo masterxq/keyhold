@@ -10,12 +10,13 @@ StartLimitIntervalSec=0
 Type=notify
 ExecStart=@CMAKE_INSTALL_FULL_LIBEXECDIR@/keyhold/keyholdd
 Restart=on-failure
-RestartSec=1
+RestartSec=100ms
 # the open sessions, so that a restart asks nobody for a PIN
 FileDescriptorStoreMax=32
 FileDescriptorStorePreserve=restart
 StateDirectory=keyhold
-StateDirectoryMode=0700
+# the store itself is 0600; everyone may see which accounts are set up
+StateDirectoryMode=0711
 UMask=0077
 LimitCORE=0
 LimitMEMLOCK=64M

@@ -116,7 +116,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "cannot listen on %s\n", config.unlockSocket.c_str());
         return 1;
     }
-    UnlockSocket unlock(std::move(listener), service.lockScreenCheck(), service.unlockAttempt());
+    UnlockSocket unlock(std::move(listener), service.lockScreenCheck(), service.loginHandler());
     if (!service.start())
         return 1;
     sd_notify(0, "READY=1");

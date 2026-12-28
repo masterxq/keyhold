@@ -5,7 +5,9 @@
 #include "crashpoint.h"
 #include "vault.h"
 
+#include <crypt.h>
 #include <signal.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/wait.h>
@@ -30,30 +32,30 @@ static Secret pin(const std::string &text)
 
 struct FakeAccount : Account {
     std::string password = "1111";
+    std::string login; ///< the hash in /etc/shadow, once there is one of ours
     bool answers = true;
-    bool refusesChange = false;
-    bool losesAnswer = false;
 
     AccountState state(uint32_t) override
     {
-        return !answers ? AccountState::Unknown : password.empty() ? AccountState::NoPassword : AccountState::HasPassword;
+        return !answers ? AccountState::Unknown : password.empty() && login.empty() ? AccountState::NoPassword : AccountState::HasPassword;
     }
-    wire::Status check(uint32_t, const Secret &pin) override
+    wire::Status check(uint32_t, const Secret &text) override
     {
         if (!answers)
             return wire::Status::Unavailable;
-        return !password.empty() && pin.text() == password ? wire::Status::Ok : wire::Status::WrongPin;
+        if (!login.empty())
+            return crypt(std::string(text.text()).c_str(), login.c_str()) == login ? wire::Status::Ok : wire::Status::WrongPin;
+        return !password.empty() && text.text() == password ? wire::Status::Ok : wire::Status::WrongPin;
     }
-    wire::Status change(uint32_t, const Secret &old, const Secret &pin) override
+    wire::Status setLogin(uint32_t, const std::string &hash) override
     {
-        if (!answers || refusesChange)
+        if (!answers)
             return wire::Status::Unavailable;
-        if (old.text() != password)
-            return wire::Status::WrongPin;
-        CRASH_POINT("account-before");
-        password = pin.text();
-        CRASH_POINT("account-after");
-        return losesAnswer ? wire::Status::Unavailable : wire::Status::Ok;
+        CRASH_POINT("login-begin");
+        login = hash;
+        password.clear();
+        CRASH_POINT("login-changed");
+        return wire::Status::Ok;
     }
 };
 
@@ -97,6 +99,7 @@ struct Bench {
         const std::string control = work / "control";
         const pid_t child = fork();
         if (child == 0) {
+            prctl(PR_SET_PDEATHSIG, SIGKILL);
             if (backend == "simulator")
                 execl(binary.c_str(), binary.c_str(), socketOf(backend).c_str(), state.c_str(), control.c_str(), nullptr);
             else
@@ -122,6 +125,7 @@ struct Bench {
             ++walletOpened;
         };
         vault = std::make_unique<Vault>(std::move(settings), account);
+        vault->start();
     }
 
     std::string control(const std::string &line)
@@ -138,7 +142,28 @@ struct Bench {
         return size > 0 ? std::string(answer, size_t(size - 1)) : std::string();
     }
 
-    Result unlock(const std::string &with) { return vault->unlock(Uid, pin(with)).result; }
+    Answer login(const std::string &text)
+    {
+        Answer result{Result::InvalidArgument};
+        int answers = 0;
+        vault->login(Uid, pin(text), [&](const Answer &answer) {
+            result = answer;
+            ++answers;
+        });
+        CHECK(answers == 1);
+        return result;
+    }
+    Result unlock(const std::string &with) { return login(with).result; }
+    // what pam_keyhold and pam_unix make of it together
+    bool letsIn(const std::string &text)
+    {
+        if (fs::exists(work / "state/accounts/1000")) {
+            const Result result = unlock(text);
+            if (result != Result::Unavailable)
+                return result == Result::Ok;
+        }
+        return account.check(Uid, pin(text)) == wire::Status::Ok;
+    }
     std::string wallet()
     {
         Secret password;
@@ -158,7 +183,7 @@ struct Bench {
         if (planned != Result::Ok)
             return planned;
         Secret secret;
-        const Result result = vault->approveWithPin(Uid, request, pin(with), secret).result;
+        const Result result = vault->approveWithPin(Uid, request, pin(with), false, secret).result;
         if (key)
             *key = secret.text();
         return result;
@@ -200,16 +225,19 @@ struct Bench {
             return {};
         return std::string(key.text());
     }
+    // a new code; the first one sets the account up
     std::string code(const std::string &with)
     {
         Secret shown;
         CHECK(vault->beginRecovery(Uid, pin(with), shown).ok());
-        CHECK(vault->confirmRecovery(Uid, 1, Secret(View(shown).subspan(5, 4))).ok());
+        CHECK(vault->confirmRecovery(Uid).ok());
         return std::string(shown.text());
     }
     bool stateContains(const std::string &text)
     {
         for (const auto &entry : fs::directory_iterator(work / "state")) {
+            if (!entry.is_regular_file())
+                continue;
             std::ifstream in(entry.path());
             const std::string content((std::istreambuf_iterator<char>(in)), {});
             if (content.find(text) != std::string::npos)
@@ -220,64 +248,71 @@ struct Bench {
     int files() { return int(std::distance(fs::directory_iterator(work / "state"), fs::directory_iterator())); }
 };
 
-TEST(wallet_password_comes_with_the_first_pin_and_stays)
+TEST(before_the_set_up_nothing_changes)
 {
     Bench bench;
-    Secret password;
-    CHECK(bench.vault->walletPassword(Uid, password).result == Result::Waiting);
-    CHECK(bench.unlock("9999") == Result::WrongPin);
-    CHECK(bench.vault->walletPassword(Uid, password).result == Result::Waiting);
-    CHECK(bench.files() == 0);
-    CHECK(bench.unlock("1111") == Result::Ok);
     const std::string wallet = bench.wallet();
-    CHECK(wallet.size() == 43 && bench.walletOpened == 1);
+    CHECK(wallet.size() == 43 && bench.stateContains("unprotected") && bench.walletOpened == 0);
+    CHECK(bench.unlock("1111") == Result::NotSetUp && bench.unlock("9999") == Result::NotSetUp);
+    CHECK(bench.withPin(Bench::request(KeyRequest::Create), "1111") == Result::NotSetUp);
+    CHECK(bench.vault->changePin(Uid, pin("1111"), pin("2222")).result == Result::NotSetUp);
+    bench.restart();
+    CHECK(bench.wallet() == wallet);
+    // a code that was only begun is worth nothing
+    Secret shown;
+    CHECK(bench.vault->beginRecovery(Uid, pin("9999"), shown).result == Result::WrongPin);
+    CHECK(bench.vault->beginRecovery(Uid, pin("1111"), shown).ok());
+    CHECK(!bench.vault->status(Uid).setUp && bench.wallet() == wallet);
+    bench.restart();
+    CHECK(bench.vault->confirmRecovery(Uid).result == Result::NotFound);
+    CHECK(bench.wallet() == wallet && bench.account.login.empty() && bench.letsIn("1111"));
+    // no hardware, no set-up
+    bench.control("tee off");
+    CHECK(bench.vault->beginRecovery(Uid, pin("1111"), shown).result == Result::Unavailable);
+}
+
+TEST(set_up)
+{
+    Bench bench;
+    const std::string wallet = bench.wallet();
+    const std::string code = bench.code("1111");
+    CHECK(code.size() == 14);
+    CHECK(bench.vault->status(Uid).setUp && bench.vault->status(Uid).unlocked);
+    CHECK(bench.wallet() == wallet && bench.walletOpened == 1);
+    CHECK(bench.account.password.empty() && bench.account.check(Uid, pin(code)) == wire::Status::Ok);
+    CHECK(!bench.stateContains(wallet) && !bench.stateContains("1111\"") && !bench.stateContains(code)
+          && !bench.stateContains("unprotected"));
+    CHECK((fs::status(bench.work / "state/accounts/1000").permissions() & fs::perms::others_read) != fs::perms::none);
     bench.restart();
     CHECK(bench.wallet().empty());
-    CHECK(bench.unlock("1111") == Result::Ok);
-    CHECK(bench.wallet() == wallet);
-    CHECK(!bench.stateContains(wallet) && !bench.stateContains("1111\""));
-}
-
-TEST(wrong_pins_from_the_unlock_socket_cost_the_backend_nothing)
-{
-    Bench bench;
-    bench.unlock("1111");
-    const std::string before = bench.control("state");
-    for (int i = 0; i < 20; ++i)
-        CHECK(bench.unlock("9999") == Result::WrongPin);
-    CHECK(bench.control("state") == before);
+    CHECK(bench.unlock("9999") == Result::WrongPin && bench.wallet().empty());
+    CHECK(bench.unlock("1111") == Result::Ok && bench.wallet() == wallet && bench.walletOpened == 2);
+    // something else wrote a password into /etc/shadow
+    bench.account.login.clear();
+    bench.account.password = "1234";
     bench.restart();
-    CHECK(bench.unlock("1111") == Result::Ok);
+    CHECK(!bench.account.login.empty() && bench.account.password.empty());
 }
 
-TEST(later_unlocks_leave_the_backend_alone)
+TEST(set_up_with_the_pin_of_the_last_login)
 {
     Bench bench;
-    bench.control("finger add");
-    bench.unlock("1111");
-    const auto verifies = [&] {
-        const std::string state = bench.control("state");
-        return state.substr(state.find("verify="));
-    };
-    const std::string before = verifies();
-    CHECK(bench.unlock("1111") == Result::Ok);
-    CHECK(verifies() == before);
-}
+    Secret shown;
+    CHECK(bench.vault->beginPreparedSetup(Uid, shown).result == Result::NotSetUp);
+    bench.vault->prepareSetup(Uid, pin("9999"));
+    CHECK(!bench.vault->status(Uid).prepared);
+    bench.vault->prepareSetup(Uid, pin("1111"));
+    CHECK(bench.vault->status(Uid).prepared);
+    CHECK(bench.vault->beginPreparedSetup(Uid, shown).ok() && bench.vault->confirmRecovery(Uid).ok());
+    CHECK(!bench.vault->status(Uid).prepared && bench.unlock("1111") == Result::Ok);
+    CHECK(bench.vault->beginPreparedSetup(Uid, shown).result == Result::Exists);
 
-TEST(wallet_without_any_backend)
-{
-    Bench bench;
-    for (const char *fault : {"tee off", "hang enroll", "hang begin"}) {
-        bench.control("ok");
-        bench.control(fault);
-        bench.restart();
-        CHECK(bench.unlock("1111") == Result::Ok);
-        CHECK(!bench.wallet().empty());
-        bench.control("ok");
-    }
-    // it works as soon as the hardware is back, without another unlock
-    const std::string key = bench.create("1111");
-    CHECK(bench.get("1111") == key);
+    // changed since
+    Bench other;
+    other.vault->prepareSetup(Uid, pin("1111"));
+    other.account.password = "2222";
+    CHECK(other.vault->beginPreparedSetup(Uid, shown).result == Result::WrongPin);
+    CHECK(!other.vault->status(Uid).prepared);
 }
 
 TEST(account_without_password)
@@ -285,27 +320,93 @@ TEST(account_without_password)
     Bench bench;
     bench.account.password.clear();
     const std::string wallet = bench.wallet();
-    CHECK(wallet.size() == 43 && bench.stateContains("unprotected"));
-    CHECK(bench.withPin(Bench::request(KeyRequest::Create), "1111") == Result::NotSetUp);
+    const std::string code = bench.code("2222");
+    CHECK(bench.unlock("2222") == Result::Ok && bench.wallet() == wallet);
+    CHECK(bench.account.check(Uid, pin(code)) == wire::Status::Ok);
+}
+
+TEST(login_answers_before_the_rest)
+{
+    Bench bench;
+    bench.code("1111");
+    bench.control("finger add");
+    int at = 0;
+    bench.vault->login(Uid, pin("1111"), [&](const Answer &answer) {
+        CHECK(answer.ok() && bench.vault->unlocked(Uid));
+        at = bench.vault->prepare(Uid, Bench::request(KeyRequest::Create)).fingerBlob.empty() ? 1 : 2;
+    });
+    CHECK(at == 1);
+    CHECK(!bench.vault->prepare(Uid, Bench::request(KeyRequest::Create)).fingerBlob.empty());
+}
+
+TEST(login_while_the_backend_is_silent)
+{
+    for (const std::string fault : {"tee off", "hang begin", "fail begin -1000 0", "hang verify", "crash"}) {
+        Bench bench;
+        const std::string code = bench.code("1111");
+        const std::string wallet = bench.wallet();
+        const std::string key = bench.create("1111");
+        bench.restart();
+        bench.control(fault);
+        CHECK(bench.unlock("1111") == Result::Unavailable && bench.wallet().empty());
+        CHECK(bench.vault->codeNeeded(Uid));
+        CHECK(!bench.letsIn("1111") && bench.letsIn(code));
+        std::string typed = code;
+        for (char &c : typed)
+            c = c == '-' ? ' ' : char(tolower(c));
+        CHECK(bench.unlock(typed) == Result::Ok && bench.wallet() == wallet);
+        CHECK(bench.vault->status(Uid).codeKnown && bench.vault->status(Uid).silent);
+        if (fault == "crash")
+            continue; // nobody starts it again here
+        if (fault != "hang verify") {
+            // the prompt of an application goes on with the code
+            const auto plan = bench.vault->prepare(Uid, Bench::request(KeyRequest::Get));
+            CHECK(plan.answer.ok() && plan.code && plan.fingerBlob.empty());
+            Secret secret;
+            const auto get = Bench::request(KeyRequest::Get);
+            CHECK(bench.vault->approveWithPin(Uid, get, pin("1111"), true, secret).result == Result::WrongCode);
+            CHECK(bench.vault->approveWithPin(Uid, get, pin(code), true, secret).ok() && secret.text() == key);
+            CHECK(bench.vault->prepare(Uid, Bench::request(KeyRequest::Create, "new")).answer.result == Result::Unavailable);
+        }
+        // no new PIN, and no other backend
+        if (fault == "tee off") {
+            CHECK(!bench.vault->status(Uid).newPin);
+            Vault::Restored restored;
+            CHECK(bench.vault->restore(Uid, {}, pin("2222"), restored).result == Result::Unavailable);
+            CHECK(bench.vault->changePin(Uid, pin("1111"), pin("2222")).result == Result::Unavailable);
+        }
+        CHECK(!bench.stateContains("software"));
+        // and as soon as it answers the PIN is good as before
+        bench.control("ok");
+        bench.vault->probe(Uid);
+        if (fault != "hang verify") // there only a PIN can tell
+            CHECK(!bench.vault->codeNeeded(Uid));
+        CHECK(bench.unlock("1111") == Result::Ok && bench.get("1111") == key);
+        CHECK(!bench.vault->codeNeeded(Uid) && !bench.vault->status(Uid).codeKnown && !bench.vault->status(Uid).silent);
+    }
+}
+
+TEST(only_a_well_formed_code_is_a_code)
+{
+    Bench bench;
+    const std::string code = bench.code("1111");
+    const std::string wallet = bench.wallet();
+    std::string typo = code;
+    typo[0] = typo[0] == '7' ? '8' : '7';
+    bench.control("tee off");
+    CHECK(bench.unlock(typo) == Result::Unavailable);
+    CHECK(bench.unlock(std::string(code::format(code::generate()).text())) == Result::Unavailable);
+    bench.control("ok");
+    CHECK(bench.unlock(typo) == Result::WrongPin);
+    // also while everything is well
     bench.restart();
-    CHECK(bench.wallet() == wallet);
-    // the first PIN protects it
-    bench.account.password = "1111";
-    CHECK(bench.wallet().empty());
-    CHECK(bench.unlock("1111") == Result::Ok);
-    CHECK(bench.wallet() == wallet);
-    CHECK(!bench.stateContains("unprotected"));
-    bench.restart();
-    bench.account.answers = false;
-    Secret password;
-    const Answer answer = bench.vault->walletPassword(Uid, password);
-    CHECK(answer.result == Result::Waiting && answer.seconds > 0);
+    CHECK(bench.unlock(code) == Result::Ok && bench.wallet() == wallet && !bench.vault->codeNeeded(Uid));
 }
 
 TEST(keys)
 {
     Bench bench;
-    bench.unlock("1111");
+    bench.code("1111");
     CHECK(bench.withPin(Bench::request(KeyRequest::Get), "1111") == Result::NotFound);
     const std::string key = bench.create("1111");
     CHECK(bench.withPin(Bench::request(KeyRequest::Create), "1111") == Result::Exists);
@@ -328,7 +429,7 @@ TEST(keys)
 TEST(key_swapped_in_the_store_does_not_open)
 {
     Bench bench;
-    bench.unlock("1111");
+    bench.code("1111");
     bench.create("1111", "vault", "org.app");
     bench.create("1111", "vault", "org.bad");
     store::Directory directory(bench.work / "state");
@@ -347,7 +448,7 @@ TEST(finger)
         CHECK(plan.answer.ok() && plan.fingerBlob.empty());
         return plan.hint;
     };
-    bench.unlock("1111");
+    bench.code("1111");
     const std::string key = bench.create("1111");
     CHECK(hint() == FingerHint::NoFinger);
     bench.control("finger add");
@@ -368,7 +469,6 @@ TEST(finger)
     CHECK(hint() == FingerHint::FirstPin);
     CHECK(bench.unlock("1111") == Result::Ok);
     CHECK(bench.getWithFinger() == key);
-    // the PIN is what counts after a change of the PIN too
     CHECK(bench.vault->changePin(Uid, pin("1111"), pin("2222")).ok());
     CHECK(bench.getWithFinger() == key);
 }
@@ -378,7 +478,7 @@ TEST(session_goes_on_after_a_restart_of_the_service)
     Bench bench;
     bench.control("finger add");
     CHECK(bench.vault->session(Uid).empty());
-    bench.unlock("1111");
+    bench.code("1111");
     const std::string key = bench.create("1111");
     const std::string wallet = bench.wallet();
     Secret session = bench.vault->session(Uid);
@@ -392,114 +492,52 @@ TEST(session_goes_on_after_a_restart_of_the_service)
     CHECK(!bench.vault->unlocked(Uid));
 }
 
-TEST(lockout_of_the_backend_and_of_the_account)
+TEST(lockout)
 {
     Bench bench;
-    bench.unlock("1111");
+    const std::string code = bench.code("1111");
     bench.create("1111");
-    Secret key;
     Answer answer;
     for (int i = 0; i < 5; ++i)
-        answer = bench.vault->approveWithPin(Uid, Bench::request(KeyRequest::Get), pin("9999"), key);
+        answer = bench.login("9999");
     CHECK(answer.result == Result::LockedOut && answer.seconds > 0 && answer.seconds <= 30);
-    CHECK(bench.vault->approveWithPin(Uid, Bench::request(KeyRequest::Get), pin("1111"), key).result == Result::LockedOut);
-    CHECK(bench.unlock("1111") == Result::Ok); // not the wallet
+    CHECK(!bench.vault->codeNeeded(Uid));
+    CHECK(bench.unlock("1111") == Result::LockedOut);
+    Secret key;
+    CHECK(bench.vault->approveWithPin(Uid, Bench::request(KeyRequest::Get), pin("1111"), false, key).result == Result::LockedOut);
+    CHECK(bench.vault->changePin(Uid, pin("1111"), pin("2222")).result == Result::LockedOut);
+    bench.restart();
+    CHECK(bench.unlock("1111") == Result::LockedOut); // a restart helps nobody
+    CHECK(bench.unlock(code) == Result::Ok); // the code does
     bench.control("clock 31");
     CHECK(!bench.get("1111").empty());
-    for (int i = 0; i < 5; ++i)
-        answer = bench.vault->changePin(Uid, pin("9999"), pin("2222"));
-    CHECK(answer.result == Result::LockedOut);
-    CHECK(bench.vault->changePin(Uid, pin("1111"), pin("2222")).result == Result::LockedOut);
-    CHECK(bench.account.password == "1111");
+    CHECK(bench.vault->changePin(Uid, pin("1111"), pin("2222")).ok());
 }
 
 TEST(pin_change)
 {
     Bench bench;
-    bench.unlock("1111");
+    const std::string code = bench.code("1111");
     const std::string key = bench.create("1111");
     const std::string wallet = bench.wallet();
     CHECK(bench.vault->changePin(Uid, pin("9999"), pin("2222")).result == Result::WrongPin);
     CHECK(bench.vault->changePin(Uid, pin("1111"), pin("")).result == Result::InvalidArgument);
     CHECK(bench.vault->changePin(Uid, pin("1111"), pin("1111")).ok());
     CHECK(bench.vault->changePin(Uid, pin("1111"), pin("2222")).ok());
-    CHECK(bench.account.password == "2222");
     CHECK(bench.get("2222") == key);
     CHECK(bench.withPin(Bench::request(KeyRequest::Get), "1111") == Result::WrongPin);
-    CHECK(!bench.stateContains("pin-next") && !bench.stateContains("pin-note"));
     bench.restart();
+    CHECK(bench.unlock("1111") == Result::WrongPin);
     CHECK(bench.unlock("2222") == Result::Ok && bench.wallet() == wallet);
-    // refused by the account: nothing changes
-    bench.account.refusesChange = true;
-    CHECK(bench.vault->changePin(Uid, pin("2222"), pin("3333")).result == Result::Unavailable);
-    CHECK(!bench.stateContains("pin-next"));
-    bench.restart();
-    CHECK(bench.unlock("2222") == Result::Ok && bench.get("2222") == key);
-    CHECK(!bench.stateContains("pin-note"));
-    // done, but the answer got lost
-    bench.account.refusesChange = false;
-    bench.account.losesAnswer = true;
-    CHECK(bench.vault->changePin(Uid, pin("2222"), pin("3333")).ok());
-    bench.restart();
-    CHECK(bench.unlock("3333") == Result::Ok && bench.wallet() == wallet && bench.get("3333") == key);
-}
-
-TEST(pin_change_before_the_first_unlock)
-{
-    Bench bench;
-    CHECK(bench.vault->changePin(Uid, pin("1111"), pin("2222")).ok());
-    const std::string wallet = bench.wallet();
-    bench.restart();
-    CHECK(bench.unlock("2222") == Result::Ok && bench.wallet() == wallet && !wallet.empty());
-}
-
-TEST(pin_changes_while_the_backend_is_silent)
-{
-    for (const char *fault : {"tee off", "hang enroll"}) {
-        for (const bool restarts : {false, true}) {
-            Bench bench;
-            bench.control("finger add");
-            bench.unlock("1111");
-            const std::string key = bench.create("1111");
-            const std::string wallet = bench.wallet();
-            bench.control(fault);
-            std::string now = "1111";
-            for (const char *next : {"2222", "3333", "4444"}) {
-                CHECK(bench.vault->changePin(Uid, pin(now), pin(next)).ok());
-                now = next;
-                if (restarts) {
-                    bench.restart();
-                    CHECK(bench.unlock(now) == Result::Ok);
-                }
-                CHECK(bench.wallet() == wallet);
-            }
-            CHECK(bench.stateContains("pin-note"));
-            bench.control("ok");
-            if (restarts) {
-                CHECK(bench.unlock("4444") == Result::Ok); // the next PIN anywhere
-                CHECK(!bench.stateContains("pin-note"));
-            }
-            CHECK(bench.get("4444") == key);
-            CHECK(!bench.stateContains("pin-note"));
-            CHECK(bench.getWithFinger() == key);
-        }
-    }
-}
-
-TEST(pin_changed_back_while_the_backend_is_silent)
-{
-    Bench bench;
-    bench.unlock("1111");
-    const std::string key = bench.create("1111");
+    CHECK(bench.account.check(Uid, pin(code)) == wire::Status::Ok); // nothing to do with it
     bench.control("tee off");
-    CHECK(bench.vault->changePin(Uid, pin("1111"), pin("2222")).ok());
-    CHECK(bench.vault->changePin(Uid, pin("2222"), pin("1111")).ok());
+    CHECK(bench.vault->changePin(Uid, pin("2222"), pin("3333")).result == Result::Unavailable);
     bench.control("ok");
-    CHECK(bench.get("1111") == key && !bench.stateContains("pin-note"));
+    CHECK(bench.unlock("2222") == Result::Ok);
 }
 
 // Runs the action once per crash point it passes (and per time it passes it), each time from the same start and with an
-// end at that point, and lets the check look at what a restart finds.
+// end at that point, and lets the check look at what is left.
 static void atEveryPoint(const std::function<void(Bench &)> &before, const std::function<void(Bench &)> &action,
                          const std::function<void(Bench &, const std::string &)> &after, const std::set<std::string> &expected)
 {
@@ -525,7 +563,6 @@ static void atEveryPoint(const std::function<void(Bench &)> &before, const std::
             break;
         }
         seen.insert(point);
-        bench.restart();
         const int failures = check::failures();
         after(bench, point);
         if (check::failures() != failures)
@@ -539,87 +576,66 @@ static void atEveryPoint(const std::function<void(Bench &)> &before, const std::
     }
 }
 
-TEST(crash_during_a_pin_change)
+TEST(crash_during_the_set_up)
 {
-    for (const bool silent : {false, true}) {
-        std::string key;
-        std::string wallet;
-        std::set<std::string> points = {"store-backup", "store-write", "store-saved", "pin-prepared", "account-before",
-                                        "account-after", "pin-account-changed", "pin-committed"};
-        if (!silent)
-            points.insert("backend-enrolled");
-        atEveryPoint(
-            [&](Bench &bench) {
-                bench.unlock("1111");
-                key = bench.create("1111");
-                wallet = bench.wallet();
-                if (silent)
-                    bench.control("tee off");
-            },
-            [](Bench &bench) {
-                bench.vault->changePin(Uid, pin("1111"), pin("2222"));
-            },
-            [&](Bench &bench, const std::string &) {
-                bench.control("ok");
-                const std::string now = bench.account.password;
-                CHECK(now == "1111" || now == "2222");
-                // once by the prompt of an application right away, once by the lock screen
-                if (silent)
-                    CHECK(bench.get(now) == key);
-                CHECK(bench.unlock(now) == Result::Ok);
-                CHECK(bench.wallet() == wallet && bench.get(now) == key);
-                CHECK(!bench.stateContains("pin-next") && !bench.stateContains("pin-note"));
-                CHECK(bench.vault->changePin(Uid, pin(now), pin("3333")).ok());
-                bench.restart();
-                CHECK(bench.unlock("3333") == Result::Ok && bench.wallet() == wallet && bench.get("3333") == key);
-            },
-            points);
-    }
-}
-
-TEST(crash_while_a_silent_change_is_made_up_for)
-{
-    std::string key;
+    std::string wallet;
+    std::string code;
     atEveryPoint(
         [&](Bench &bench) {
-            bench.unlock("1111");
-            key = bench.create("1111");
-            bench.control("tee off");
-            bench.vault->changePin(Uid, pin("1111"), pin("2222"));
-            bench.control("ok");
+            wallet = bench.wallet();
         },
-        [](Bench &bench) {
-            bench.unlock("2222");
+        [&](Bench &bench) {
+            Secret shown;
+            bench.vault->beginRecovery(Uid, pin("1111"), shown);
+            code = shown.text();
+            bench.vault->confirmRecovery(Uid);
         },
-        [&](Bench &bench, const std::string &) {
-            CHECK(bench.unlock("2222") == Result::Ok && bench.get("2222") == key && !bench.stateContains("pin-note"));
+        [&](Bench &bench, const std::string &point) {
+            // even before keyhold runs again
+            CHECK(bench.account.check(Uid, pin("1111")) == wire::Status::Ok || bench.account.check(Uid, pin(code)) == wire::Status::Ok);
+            const bool done = !(point == "backend-enrolled" || point == "store-backup" || point == "store-write");
+            bench.restart();
+            CHECK(bench.letsIn("1111"));
+            CHECK(bench.wallet() == wallet);
+            CHECK(bench.vault->status(Uid).setUp == done);
+            CHECK(done ? bench.letsIn(code) && bench.account.password.empty() : bench.account.login.empty());
+            if (!done)
+                bench.code("1111");
+            CHECK(!bench.create("1111").empty());
         },
-        {"backend-enrolled", "store-write"});
+        {"store-backup", "store-write", "store-saved", "backend-enrolled", "code-stored", "code-marked", "login-begin",
+         "login-changed", "code-done"});
 }
 
-TEST(crash_during_the_first_unlock)
+TEST(crash_during_a_pin_change)
 {
+    std::string key;
+    std::string wallet;
     atEveryPoint(
-        [](Bench &) {
+        [&](Bench &bench) {
+            bench.code("1111");
+            key = bench.create("1111");
+            wallet = bench.wallet();
         },
         [](Bench &bench) {
-            bench.unlock("1111");
+            bench.vault->changePin(Uid, pin("1111"), pin("2222"));
         },
-        [](Bench &bench, const std::string &) {
-            CHECK(bench.unlock("1111") == Result::Ok);
-            const std::string wallet = bench.wallet();
-            const std::string key = bench.create("1111");
+        [&](Bench &bench, const std::string &point) {
             bench.restart();
-            CHECK(bench.unlock("1111") == Result::Ok && bench.wallet() == wallet && bench.get("1111") == key);
+            const std::string now = point == "store-saved" ? "2222" : "1111";
+            CHECK(bench.unlock(now) == Result::Ok && bench.wallet() == wallet && bench.get(now) == key);
+            CHECK(bench.vault->changePin(Uid, pin(now), pin("3333")).ok());
+            bench.restart();
+            CHECK(bench.unlock("3333") == Result::Ok && bench.wallet() == wallet && bench.get("3333") == key);
         },
-        {"store-write", "store-saved", "backend-enrolled"});
+        {"store-backup", "store-write", "store-saved", "backend-enrolled"});
 }
 
 TEST(crash_while_a_key_is_made_or_removed)
 {
     std::string old;
     const auto before = [&](Bench &bench) {
-        bench.unlock("1111");
+        bench.code("1111");
         old = bench.create("1111", "old");
     };
     atEveryPoint(
@@ -628,6 +644,7 @@ TEST(crash_while_a_key_is_made_or_removed)
             bench.create("1111", "new");
         },
         [&](Bench &bench, const std::string &) {
+            bench.restart();
             CHECK(bench.get("1111", "old") == old);
             const Result result = bench.withPin(Bench::request(KeyRequest::Get, "new"), "1111");
             CHECK(result == Result::Ok || result == Result::NotFound);
@@ -639,71 +656,94 @@ TEST(crash_while_a_key_is_made_or_removed)
             bench.withPin(Bench::request(KeyRequest::Delete, "old"), "1111");
         },
         [&](Bench &bench, const std::string &point) {
+            bench.restart();
             const Result result = bench.withPin(Bench::request(KeyRequest::Get, "old"), "1111");
             CHECK(result == (point == "store-saved" ? Result::NotFound : Result::Ok));
         },
         {"store-write", "store-saved"});
 }
 
-TEST(recovery_code)
+TEST(hardware_forgets_everything_or_a_part)
 {
+    for (const std::string part : {"wipe", "wipe keymaster", "wipe gatekeeper", "wipe records"}) {
+        Bench bench;
+        bench.control("finger add");
+        const std::string code = bench.code("1111");
+        const std::string key = bench.create("1111");
+        auto secretOnly = Bench::request(KeyRequest::Create, "private");
+        secretOnly.recoverable = false;
+        CHECK(bench.withPin(secretOnly, "1111") == Result::Ok);
+        const std::string wallet = bench.wallet();
+        bench.control(part);
+        bench.restart();
+        // never "wrong", however often, and it never turns into a lockout
+        for (int i = 0; i < 7; ++i) {
+            CHECK(bench.unlock("1111") == Result::Unavailable && bench.vault->codeNeeded(Uid));
+            bench.vault->probe(Uid);
+            CHECK(bench.vault->codeNeeded(Uid));
+        }
+        CHECK(bench.vault->changePin(Uid, pin("1111"), pin("2222")).result == Result::Unavailable);
+        CHECK(bench.vault->startOver(Uid, pin("1111")).result == Result::Unavailable);
+        CHECK(bench.vault->status(Uid).lost || bench.vault->status(Uid).silent);
+        CHECK(bench.withPin(Bench::request(KeyRequest::Create, "new"), "1111") == Result::Unavailable);
+        CHECK(bench.stateContains("private"));
+
+        Vault::Restored restored;
+        std::string typo = code;
+        typo[0] = typo[0] == '7' ? '8' : '7';
+        CHECK(bench.vault->restore(Uid, pin(typo), pin("2222"), restored).result == Result::BadCode);
+        CHECK(bench.vault->restore(Uid, code::generate(), pin("2222"), restored).result == Result::WrongCode);
+        CHECK(bench.vault->restore(Uid, {}, pin("2222"), restored).result == Result::NotFound);
+        // after an unlock with the code it need not be typed again
+        CHECK(bench.letsIn(code) && bench.wallet() == wallet);
+        CHECK(bench.vault->status(Uid).newPin && bench.vault->status(Uid).codeKnown);
+        CHECK(bench.vault->restore(Uid, {}, pin("2222"), restored).ok());
+        CHECK(restored.wallet && restored.keys == 1 && restored.missing == 1);
+        CHECK(bench.vault->restore(Uid, {}, pin("3333"), restored).result == Result::NotFound); // once
+        // it answers, so it is used again at once
+        CHECK(!bench.vault->codeNeeded(Uid) && bench.vault->status(Uid).backend == "simulator");
+        CHECK(bench.get("2222") == key && bench.getWithFinger() == key);
+        CHECK(bench.withPin(Bench::request(KeyRequest::Get, "private"), "2222") == Result::KeyLost);
+        bench.restart();
+        CHECK(bench.unlock("2222") == Result::Ok && bench.get("2222") == key && bench.wallet() == wallet);
+        // no new code while something is lost, as that would end the old one
+        Secret shown;
+        CHECK(bench.vault->beginRecovery(Uid, pin("2222"), shown).result == Result::KeyLost);
+        CHECK(bench.vault->startOver(Uid, pin("2222")).ok());
+        CHECK(!bench.vault->status(Uid).lost && bench.get("2222") == key && bench.wallet() == wallet);
+    }
+}
+
+TEST(hardware_only_says_that_it_forgot)
+{
+    // INVALID_KEY_BLOB for a while, though the key is there
     Bench bench;
-    bench.unlock("1111");
+    bench.code("1111");
     const std::string key = bench.create("1111");
     auto secretOnly = Bench::request(KeyRequest::Create, "private");
     secretOnly.recoverable = false;
-    CHECK(bench.withPin(secretOnly, "1111") == Result::Ok);
-    const std::string wallet = bench.wallet();
-
-    Secret shown;
-    CHECK(bench.vault->beginRecovery(Uid, pin("9999"), shown).result == Result::WrongPin);
-    CHECK(bench.vault->confirmRecovery(Uid, 0, pin("0000")).result == Result::NotFound);
-    CHECK(bench.vault->beginRecovery(Uid, pin("1111"), shown).ok());
-    CHECK(!bench.vault->status(Uid).recoverySet);
-    CHECK(bench.vault->confirmRecovery(Uid, 0, pin("U")).result == Result::WrongCode);
-    CHECK(bench.vault->confirmRecovery(Uid, 0, Secret(View(shown).first(4))).ok());
-    CHECK(bench.vault->status(Uid).recoverySet);
-    CHECK(!bench.stateContains(std::string(shown.text())));
-    const std::string late = bench.create("1111", "late");
-
-    // the hardware forgets its keys
-    bench.control("wipe");
-    bench.restart();
-    CHECK(bench.unlock("1111") == Result::Ok && bench.wallet() == wallet);
-    CHECK(bench.withPin(Bench::request(KeyRequest::Get), "1111") == Result::KeyLost);
-    CHECK(bench.vault->status(Uid).lost && bench.vault->status(Uid).lostKeys.size() == 3);
-
-    Vault::Restored restored;
-    std::string typo(shown.text());
-    typo[0] = typo[0] == '7' ? '8' : '7';
-    CHECK(bench.vault->restore(Uid, pin(typo), pin("1111"), restored).result == Result::BadCode);
-    CHECK(bench.vault->restore(Uid, code::generate(), pin("1111"), restored).result == Result::WrongCode);
-    CHECK(bench.vault->restore(Uid, shown, pin("9999"), restored).result == Result::WrongPin);
-    CHECK(bench.vault->restore(Uid, shown, pin("1111"), restored).ok());
-    CHECK(restored.wallet && restored.keys == 2 && restored.missing == 1);
-    CHECK(bench.get("1111") == key && bench.get("1111", "late") == late);
-    CHECK(bench.withPin(Bench::request(KeyRequest::Get, "private"), "1111") == Result::KeyLost);
-    bench.restart();
-    CHECK(bench.unlock("1111") == Result::Ok && bench.get("1111") == key && bench.wallet() == wallet);
-    // no new code while something is lost, as that would end the old one
-    CHECK(bench.vault->beginRecovery(Uid, pin("1111"), shown).result == Result::KeyLost);
-    CHECK(bench.vault->startOver(Uid, pin("1111")).ok());
-    CHECK(!bench.vault->status(Uid).lost && bench.get("1111") == key && bench.wallet() == wallet);
+    std::string own;
+    CHECK(bench.withPin(secretOnly, "1111", &own) == Result::Ok);
+    bench.control("fail begin -33");
+    CHECK(bench.unlock("1111") == Result::Unavailable);
+    bench.control("ok");
+    CHECK(bench.unlock("1111") == Result::Ok && bench.get("1111") == key && bench.get("1111", "private") == own);
 }
 
 TEST(new_code_ends_the_old_one)
 {
     Bench bench;
-    bench.unlock("1111");
-    const std::string key = bench.create("1111");
     const std::string first = bench.code("1111");
+    const std::string key = bench.create("1111");
     Secret unconfirmed;
     CHECK(bench.vault->beginRecovery(Uid, pin("1111"), unconfirmed).ok());
     bench.vault->cancelRecovery(Uid);
-    CHECK(bench.vault->confirmRecovery(Uid, 0, Secret(View(unconfirmed).first(4))).result == Result::NotFound);
-    Vault::Restored restored;
-    CHECK(bench.vault->restore(Uid, pin(first), pin("1111"), restored).ok());
+    CHECK(bench.vault->confirmRecovery(Uid).result == Result::NotFound);
+    CHECK(bench.unlock(first) == Result::Ok);
     const std::string second = bench.code("1111");
+    CHECK(bench.unlock(first) == Result::WrongPin && bench.unlock(second) == Result::Ok);
+    CHECK(bench.account.check(Uid, pin(first)) == wire::Status::WrongPin && bench.account.check(Uid, pin(second)) == wire::Status::Ok);
+    Vault::Restored restored;
     CHECK(bench.vault->restore(Uid, pin(first), pin("1111"), restored).result == Result::WrongCode);
     bench.control("wipe");
     bench.restart();
@@ -718,25 +758,27 @@ TEST(crash_while_the_code_changes)
     std::string second;
     atEveryPoint(
         [&](Bench &bench) {
-            bench.unlock("1111");
-            key = bench.create("1111");
             first = bench.code("1111");
+            key = bench.create("1111");
         },
         [&](Bench &bench) {
             Secret shown;
             bench.vault->beginRecovery(Uid, pin("1111"), shown);
             second = shown.text();
-            bench.vault->confirmRecovery(Uid, 0, Secret(View(shown).first(4)));
+            bench.vault->confirmRecovery(Uid);
         },
         [&](Bench &bench, const std::string &) {
+            bench.restart();
+            const bool one = bench.unlock(first) == Result::Ok;
+            const bool two = bench.unlock(second) == Result::Ok;
+            CHECK(one != two);
+            CHECK(bench.account.check(Uid, pin(one ? first : second)) == wire::Status::Ok);
             bench.control("wipe");
             Vault::Restored restored;
-            const bool one = bench.vault->restore(Uid, pin(first), pin("1111"), restored).ok();
-            const bool two = bench.vault->restore(Uid, pin(second), pin("1111"), restored).ok();
-            CHECK(one != two);
+            CHECK(bench.vault->restore(Uid, pin(one ? first : second), pin("1111"), restored).ok());
             CHECK(bench.get("1111") == key);
         },
-        {"store-write", "store-saved"});
+        {"store-write", "store-saved", "code-stored", "login-begin", "login-changed"});
 }
 
 TEST(crash_while_restoring)
@@ -745,9 +787,8 @@ TEST(crash_while_restoring)
     std::string code;
     atEveryPoint(
         [&](Bench &bench) {
-            bench.unlock("1111");
-            key = bench.create("1111");
             code = bench.code("1111");
+            key = bench.create("1111");
             bench.control("wipe");
             bench.restart();
         },
@@ -756,6 +797,8 @@ TEST(crash_while_restoring)
             bench.vault->restore(Uid, pin(code), pin("1111"), restored);
         },
         [&](Bench &bench, const std::string &) {
+            bench.restart();
+            CHECK(bench.letsIn(code));
             Vault::Restored restored;
             CHECK(bench.vault->restore(Uid, pin(code), pin("1111"), restored).ok());
             CHECK(bench.get("1111") == key);
@@ -766,17 +809,17 @@ TEST(crash_while_restoring)
 TEST(forgotten_pin_and_another_device)
 {
     Bench bench;
-    bench.unlock("1111");
+    const std::string code = bench.code("1111");
     const std::string key = bench.create("1111");
     const std::string wallet = bench.wallet();
-    const std::string code = bench.code("1111");
-    // another device: a copy of the store, other hardware, another PIN
+    Vault::Restored restored;
+    CHECK(bench.vault->restore(Uid, pin(code), pin("4444"), restored).ok());
+    CHECK(bench.unlock("4444") == Result::Ok && bench.unlock("1111") == Result::WrongPin && bench.get("4444") == key);
+    // another device: a copy of the store, other hardware
     Bench other;
-    other.account.password = "5555";
     fs::copy(bench.work / "state", other.work / "state", fs::copy_options::recursive | fs::copy_options::overwrite_existing);
     other.restart();
-    CHECK(other.unlock("5555") == Result::WrongPin && other.wallet().empty());
-    Vault::Restored restored;
+    CHECK(other.unlock("4444") == Result::Unavailable && other.wallet().empty() && other.letsIn(code));
     CHECK(other.vault->restore(Uid, pin(code), pin("5555"), restored).ok());
     CHECK(restored.wallet && restored.keys == 1 && restored.missing == 0);
     CHECK(other.wallet() == wallet && other.get("5555") == key);
@@ -787,206 +830,54 @@ TEST(forgotten_pin_and_another_device)
 TEST(a_silent_backend_never_costs_a_key)
 {
     Bench bench;
-    bench.unlock("1111");
+    bench.code("1111");
     const std::string key = bench.create("1111");
-    const std::string code = bench.code("1111");
-    for (const char *fault : {"tee off", "fail begin 1", "fail finish 1", "fail verify 1", "fail begin -1000", "hang begin"}) {
+    for (const char *fault : {"tee off", "fail begin 1", "fail finish 1", "fail begin -1000", "hang begin", "hang finish"}) {
         bench.control(fault);
         bench.restart();
-        CHECK(bench.unlock("1111") == Result::Ok && !bench.wallet().empty());
-        CHECK(bench.withPin(Bench::request(KeyRequest::Get), "1111") == Result::Unavailable);
+        CHECK(bench.unlock("1111") == Result::Unavailable);
         CHECK(bench.withPin(Bench::request(KeyRequest::Create), "1111") == Result::Exists);
         CHECK(!bench.vault->status(Uid).lost);
-        Vault::Restored restored;
-        CHECK(bench.vault->startOver(Uid, pin("1111")).ok());
+        CHECK(bench.vault->startOver(Uid, pin("1111")).result == Result::Unavailable);
         CHECK(!bench.stateContains("software"));
-        CHECK(bench.vault->restore(Uid, pin(code), pin("1111"), restored).ok());
         bench.control("ok");
-        CHECK(bench.get("1111") == key);
+        CHECK(bench.unlock("1111") == Result::Ok && bench.get("1111") == key);
     }
 }
 
-TEST(restoring_without_the_hardware)
-{
-    for (const bool recreated : {false, true}) {
-        Bench bench;
-        bench.control("finger add");
-        bench.unlock("1111");
-        const std::string key = bench.create("1111");
-        auto secretOnly = Bench::request(KeyRequest::Create, "private");
-        secretOnly.recoverable = false;
-        std::string own;
-        CHECK(bench.withPin(secretOnly, "1111", &own) == Result::Ok);
-        const std::string wallet = bench.wallet();
-        const std::string code = bench.code("1111");
-        bench.control("tee off");
-        bench.restart();
-        CHECK(bench.unlock("1111") == Result::Ok);
-        CHECK(bench.vault->status(Uid).backend == "simulator");
-        Vault::Restored restored;
-        CHECK(bench.vault->restore(Uid, pin(code), pin("1111"), restored).ok());
-        CHECK(restored.keys == 1 && restored.missing == 1);
-        CHECK(bench.vault->status(Uid).backend == "software");
-        CHECK(bench.vault->status(Uid).capabilities.pin == backend::Level::Software);
-        CHECK(bench.get("1111") == key);
-        const std::string late = bench.create("1111", "late");
-        // life goes on
-        CHECK(bench.vault->changePin(Uid, pin("1111"), pin("2222")).ok());
-        CHECK(bench.vault->changePin(Uid, pin("2222"), pin("3333")).ok());
-        bench.restart();
-        CHECK(bench.unlock("3333") == Result::Ok && bench.get("3333") == key);
-        CHECK(bench.withPin(secretOnly, "3333") == Result::Exists);
-        // and one day it is back, with what it had or without
-        if (recreated)
-            bench.control("wipe");
-        bench.control("ok");
-        CHECK(bench.unlock("3333") == Result::Ok);
-        CHECK(bench.vault->status(Uid).backend == "simulator");
-        CHECK(!bench.stateContains("software") && !bench.stateContains("wrap-before") && !bench.stateContains("pin-note"));
-        CHECK(bench.get("3333") == key && bench.get("3333", "late") == late && bench.getWithFinger() == key);
-        CHECK(bench.get("3333", "private") == (recreated ? std::string() : own));
-        CHECK(bench.wallet() == wallet);
-        bench.restart();
-        CHECK(bench.unlock("3333") == Result::Ok && bench.get("3333") == key);
-    }
-}
-
-TEST(crash_while_the_hardware_is_given_up_or_comes_back)
-{
-    std::string key;
-    std::string late;
-    std::string code;
-    const auto restore = [&](Bench &bench) {
-        Vault::Restored restored;
-        CHECK(bench.vault->restore(Uid, pin(code), pin("1111"), restored).ok());
-    };
-    const auto before = [&](Bench &bench) {
-        bench.unlock("1111");
-        key = bench.create("1111");
-        code = bench.code("1111");
-        bench.control("tee off");
-    };
-    atEveryPoint(
-        before, restore,
-        [&](Bench &bench, const std::string &) {
-            restore(bench);
-            CHECK(bench.get("1111") == key);
-            bench.control("ok");
-            CHECK(bench.unlock("1111") == Result::Ok && bench.get("1111") == key);
-        },
-        {"store-write", "backend-enrolled"});
-    atEveryPoint(
-        [&](Bench &bench) {
-            before(bench);
-            restore(bench);
-            late = bench.create("1111", "late");
-            bench.vault->changePin(Uid, pin("1111"), pin("2222"));
-            bench.control("ok");
-        },
-        [](Bench &bench) {
-            bench.unlock("2222");
-        },
-        [&](Bench &bench, const std::string &) {
-            CHECK(bench.unlock("2222") == Result::Ok && bench.vault->status(Uid).backend == "simulator");
-            CHECK(bench.get("2222") == key && bench.get("2222", "late") == late);
-        },
-        {"store-write", "backend-enrolled"});
-}
-
-TEST(pin_changed_elsewhere_with_the_one_before)
-{
-    // passwd: the program tells both
-    for (const bool open : {false, true}) {
-        Bench bench;
-        bench.unlock("1111");
-        const std::string key = bench.create("1111");
-        const std::string wallet = bench.wallet();
-        if (!open)
-            bench.restart();
-        bench.account.password = "2222";
-        const Secret before = pin("1111");
-        CHECK(bench.vault->unlock(Uid, pin("3333"), &before).result == Result::WrongPin);
-        CHECK(bench.vault->unlock(Uid, pin("2222"), &before).ok());
-        CHECK(bench.wallet() == wallet && bench.get("2222") == key && !bench.stateContains("pin-note"));
-        bench.restart();
-        CHECK(bench.unlock("2222") == Result::Ok && bench.wallet() == wallet);
-    }
-}
-
-TEST(pin_changed_elsewhere_while_the_wallet_is_open)
+TEST(replacing_or_deleting_a_lost_key)
 {
     Bench bench;
-    bench.control("finger add");
-    bench.unlock("1111");
-    const std::string key = bench.create("1111");
-    const std::string wallet = bench.wallet();
-    bench.account.password = "2222"; // root did it, nobody knows the one before
-    const auto verifies = [&] {
-        const std::string state = bench.control("state");
-        return state.substr(state.find("verify="));
-    };
-    const std::string before = verifies();
-    for (int i = 0; i < 8; ++i)
-        CHECK(bench.unlock("2222") == Result::Ok);
-    CHECK(verifies() == before); // no tries used up on a PIN that cannot be right
-    CHECK(bench.withPin(Bench::request(KeyRequest::Get), "2222") == Result::Unavailable);
-    // one finger, and the present PIN works as well
-    CHECK(bench.getWithFinger() == key);
-    CHECK(bench.get("2222") == key);
-    bench.restart();
-    CHECK(bench.unlock("2222") == Result::Ok && bench.wallet() == wallet && bench.get("2222") == key);
-    store::User user;
-    store::Directory(bench.work / "state").load(Uid, user);
-    CHECK(!user.wrap->pinUnknown && user.wrap->nextCredential.empty());
-    // twice in a row, and once in the settings, before a finger comes
-    bench.account.password = "3333";
-    CHECK(bench.unlock("3333") == Result::Ok);
-    bench.account.password = "4444";
-    CHECK(bench.unlock("4444") == Result::Ok);
-    CHECK(bench.vault->changePin(Uid, pin("4444"), pin("5555")).ok());
-    CHECK(bench.getWithFinger() == key && bench.get("5555") == key);
-}
-
-TEST(replacing_a_lost_key)
-{
-    Bench bench;
-    bench.unlock("1111");
-    const std::string key = bench.create("1111");
-    const std::string other = bench.create("1111", "vault", "org.other");
     const std::string code = bench.code("1111");
+    auto create = Bench::request(KeyRequest::Create);
+    create.recoverable = false;
+    std::string key;
+    CHECK(bench.withPin(create, "1111", &key) == Result::Ok);
+    create.name = "second";
+    CHECK(bench.withPin(create, "1111") == Result::Ok);
+    create.name = "vault";
+    const std::string other = bench.create("1111", "vault", "org.other");
     bench.control("wipe");
+    Vault::Restored restored;
+    CHECK(bench.vault->restore(Uid, pin(code), pin("1111"), restored).ok() && restored.keys == 1 && restored.missing == 2);
     CHECK(bench.withPin(Bench::request(KeyRequest::Get), "1111") == Result::KeyLost);
     CHECK(bench.withPin(Bench::request(KeyRequest::Create), "1111") == Result::Exists);
-    auto replace = Bench::request(KeyRequest::Create);
-    replace.replaceLost = true;
-    CHECK(bench.withPin(replace, "9999") == Result::WrongPin);
+    create.replaceLost = true;
+    CHECK(bench.withPin(create, "9999") == Result::WrongPin);
     CHECK(bench.withPin(Bench::request(KeyRequest::Get), "1111") == Result::KeyLost);
     std::string fresh;
-    CHECK(bench.withPin(replace, "1111", &fresh) == Result::Ok);
+    CHECK(bench.withPin(create, "1111", &fresh) == Result::Ok);
     CHECK(!fresh.empty() && fresh != key && bench.get("1111") == fresh);
-    // the other application is as badly off as before, and as recoverable
-    CHECK(bench.withPin(Bench::request(KeyRequest::Get, "vault", "org.other"), "1111") == Result::KeyLost);
-    Vault::Restored restored;
-    CHECK(bench.vault->restore(Uid, pin(code), pin("1111"), restored).ok() && restored.keys == 1);
-    CHECK(bench.get("1111", "vault", "org.other") == other && bench.get("1111") == fresh);
-}
-
-TEST(deleting_a_lost_key)
-{
-    Bench bench;
-    bench.unlock("1111");
-    bench.create("1111");
-    bench.control("wipe");
-    CHECK(bench.withPin(Bench::request(KeyRequest::Delete), "9999") == Result::WrongPin);
-    CHECK(bench.withPin(Bench::request(KeyRequest::Delete), "1111") == Result::Ok);
-    CHECK(bench.withPin(Bench::request(KeyRequest::Get), "1111") == Result::NotFound);
-    CHECK(!bench.create("1111").empty());
+    CHECK(bench.get("1111", "vault", "org.other") == other);
+    const auto remove = Bench::request(KeyRequest::Delete, "second");
+    CHECK(bench.withPin(remove, "9999") == Result::WrongPin && bench.withPin(remove, "1111") == Result::Ok);
+    CHECK(bench.withPin(Bench::request(KeyRequest::Get, "second"), "1111") == Result::NotFound);
 }
 
 TEST(damaged_store)
 {
     Bench bench;
-    bench.unlock("1111");
+    const std::string code = bench.code("1111");
     const std::string key = bench.create("1111");
     const std::string wallet = bench.wallet();
     bench.create("1111", "last");
@@ -998,32 +889,116 @@ TEST(damaged_store)
     std::ofstream(bench.work / "state" / "1000.previous.json", std::ios::trunc) << "{";
     bench.restart();
     Secret password;
-    CHECK(bench.unlock("1111") == Result::Unavailable);
+    CHECK(!bench.letsIn("1111") && bench.letsIn(code)); // pam_unix takes it
     CHECK(bench.vault->walletPassword(Uid, password).result == Result::Unavailable);
     CHECK(bench.withPin(Bench::request(KeyRequest::Create), "1111") == Result::Unavailable);
     CHECK(bench.vault->status(Uid).lost);
     std::ifstream in(file);
     CHECK(std::string((std::istreambuf_iterator<char>(in)), {}) == "{"); // left for the recovery tool
-    CHECK(bench.vault->startOver(Uid, pin("1111")).ok());
-    CHECK(!bench.wallet().empty() && !bench.vault->status(Uid).lost && !bench.create("1111").empty());
+    Vault::Restored restored;
+    CHECK(bench.vault->restore(Uid, code::generate(), pin("2222"), restored).result == Result::WrongCode);
+    CHECK(bench.vault->restore(Uid, pin(code), pin("2222"), restored).ok() && !restored.wallet);
+    CHECK(!bench.wallet().empty() && !bench.vault->status(Uid).lost && !bench.create("2222").empty());
+    bench.restart();
+    CHECK(bench.letsIn("2222") && bench.letsIn(code));
 }
 
-TEST(another_backend_is_configured)
+TEST(store_is_gone)
 {
     Bench bench;
-    bench.configured = "software";
+    const std::string code = bench.code("1111");
+    fs::remove(bench.work / "state/1000.json");
+    fs::remove(bench.work / "state/1000.previous.json");
     bench.restart();
-    bench.unlock("1111");
+    CHECK(!bench.letsIn("1111") && bench.letsIn(code));
+    CHECK(bench.vault->status(Uid).lost);
+    Vault::Restored restored;
+    CHECK(bench.vault->restore(Uid, pin(code), pin("2222"), restored).ok() && !restored.wallet);
+    CHECK(bench.letsIn("2222") && bench.letsIn(code) && !bench.wallet().empty());
+}
+
+TEST(the_default_backend_changes)
+{
+    for (const bool withCode : {false, true}) {
+        Bench bench;
+        bench.configured = "software";
+        bench.restart();
+        const std::string code = bench.code("1111");
+        const std::string key = bench.create("1111");
+        const std::string wallet = bench.wallet();
+        Vault::Restored restored;
+        CHECK(bench.vault->switchBackend(Uid, pin("1111"), {}, restored).result == Result::Exists);
+        bench.configured = "simulator";
+        bench.restart();
+        // what is there stays where it is
+        CHECK(bench.unlock("1111") == Result::Ok && bench.get("1111") == key);
+        CHECK(bench.vault->status(Uid).backend == "software" && bench.vault->status(Uid).defaultBackend == "simulator");
+        CHECK(bench.vault->changePin(Uid, pin("1111"), pin("3333")).ok());
+        CHECK(bench.vault->restore(Uid, pin(code), pin("1111"), restored).ok());
+        CHECK(bench.vault->status(Uid).backend == "software" && bench.unlock("1111") == Result::Ok);
+
+        CHECK(bench.vault->switchBackend(Uid, pin("9999"), {}, restored).result == Result::WrongPin);
+        bench.control("tee off");
+        CHECK(bench.vault->switchBackend(Uid, pin("1111"), {}, restored).result == Result::Unavailable);
+        CHECK(bench.vault->switchBackend(Uid, pin(code), pin("2222"), restored).result == Result::Unavailable);
+        CHECK(bench.unlock("1111") == Result::Ok);
+        bench.control("ok");
+        const std::string now = withCode ? "2222" : "1111";
+        CHECK(bench.vault->switchBackend(Uid, pin(withCode ? code : "1111"), pin(now), restored).ok() && restored.keys == 1);
+        CHECK(!bench.vault->codeNeeded(Uid) && bench.vault->status(Uid).backend == "simulator");
+        CHECK(!fs::exists(bench.work / "state/1000.previous.json"));
+        bench.restart();
+        CHECK(bench.unlock(now) == Result::Ok && bench.get(now) == key && bench.wallet() == wallet);
+    }
+}
+
+TEST(the_backend_in_use_is_gone)
+{
+    Bench bench;
+    const std::string code = bench.code("1111");
     const std::string key = bench.create("1111");
-    CHECK(bench.vault->status(Uid).backend == "software");
-    bench.configured = "simulator";
-    bench.control("tee off");
+    const std::string wallet = bench.wallet();
+    store::Directory directory(bench.work / "state");
+    store::User user;
+    directory.load(Uid, user);
+    user.wrap->backend = "removed";
+    directory.save(Uid, user, store::Previous::Drop);
     bench.restart();
-    CHECK(bench.unlock("1111") == Result::Ok && bench.get("1111") == key);
-    CHECK(bench.vault->status(Uid).backend == "software");
-    bench.control("ok");
-    CHECK(bench.unlock("1111") == Result::Ok && bench.get("1111") == key);
-    CHECK(bench.vault->status(Uid).backend == "simulator");
+    CHECK(bench.unlock("1111") == Result::Unavailable && bench.vault->codeNeeded(Uid));
+    CHECK(bench.letsIn(code) && bench.wallet() == wallet);
+    CHECK(bench.vault->prepare(Uid, Bench::request(KeyRequest::Get)).code && !bench.vault->status(Uid).newPin);
+    Vault::Restored restored;
+    CHECK(bench.vault->restore(Uid, {}, pin("2222"), restored).result == Result::Unavailable);
+    CHECK(bench.vault->switchBackend(Uid, pin("1111"), {}, restored).result == Result::Unavailable);
+    CHECK(bench.vault->switchBackend(Uid, pin(code), pin("2222"), restored).ok());
+    CHECK(bench.unlock("2222") == Result::Ok && bench.get("2222") == key);
+}
+
+TEST(crash_while_the_backend_is_switched)
+{
+    std::string key;
+    std::string code;
+    atEveryPoint(
+        [&](Bench &bench) {
+            bench.configured = "software";
+            bench.restart();
+            code = bench.code("1111");
+            key = bench.create("1111");
+            bench.configured = "simulator";
+            bench.restart();
+        },
+        [&](Bench &bench) {
+            Vault::Restored restored;
+            bench.vault->switchBackend(Uid, pin("1111"), {}, restored);
+        },
+        [&](Bench &bench, const std::string &point) {
+            bench.restart();
+            CHECK(bench.letsIn(code) && bench.letsIn("1111") && bench.get("1111") == key);
+            Vault::Restored restored;
+            CHECK(bench.vault->switchBackend(Uid, pin("1111"), {}, restored).result == (point == "store-saved" ? Result::Exists : Result::Ok));
+            CHECK(bench.get("1111") == key);
+        },
+        {"store-write", "store-saved", "backend-enrolled"});
 }
 
 int main(int argc, char **argv)

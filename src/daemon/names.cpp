@@ -48,6 +48,8 @@ QString errorName(Result result)
         return ErrorPrefix + u"BadCode"_s;
     case Result::WrongCode:
         return ErrorPrefix + u"WrongCode"_s;
+    case Result::Denied:
+        return ErrorPrefix + u"Denied"_s;
     }
     return ErrorPrefix + u"Unavailable"_s;
 }
@@ -56,13 +58,13 @@ static QString textOf(Result result)
 {
     switch (result) {
     case Result::Exists:
-        return u"There is already a key with this name"_s;
+        return u"There is one already"_s;
     case Result::NotFound:
         return u"There is nothing with this name"_s;
     case Result::KeyLost:
         return u"The key is there but can never be opened again; only the recovery code helps"_s;
     case Result::NotSetUp:
-        return u"The account has no PIN"_s;
+        return u"The account is not set up for keyhold"_s;
     case Result::InvalidArgument:
         return u"Invalid argument"_s;
     case Result::WrongPin:
@@ -71,6 +73,8 @@ static QString textOf(Result result)
         return u"Not a recovery code; look for a typing error"_s;
     case Result::WrongCode:
         return u"Not the recovery code of this store"_s;
+    case Result::Denied:
+        return u"Not for this program"_s;
     default:
         return u"Not available right now"_s;
     }

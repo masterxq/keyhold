@@ -72,6 +72,7 @@ void Prompt::start(std::function<Agent()> agent)
 void Prompt::show(const Vault::Plan &plan)
 {
     static constexpr const char *Actions[] = {"create", "get", "delete"};
+    m_code = plan.code;
     const QVariantMap details{
         {u"app-id"_s, QString::fromStdString(m_request.application.id)},
         {u"app-name"_s, QString::fromStdString(m_request.application.name)},
@@ -80,6 +81,7 @@ void Prompt::show(const Vault::Plan &plan)
         {u"action"_s, QString::fromLatin1(Actions[m_request.key.action])},
         {u"key"_s, QString::fromStdString(m_request.key.name)},
         {u"reason"_s, m_request.reason},
+        {u"method"_s, plan.code ? u"code"_s : u"pin"_s},
         {u"finger"_s, !plan.fingerBlob.empty()},
         {u"finger-hint"_s, hintName(plan.hint)},
     };
@@ -144,18 +146,18 @@ void Prompt::startFinger(const Vault::Plan &plan)
 
 void Prompt::submitPin(Secret pin)
 {
-    if (!m_done || m_checking || m_lockout.isActive())
+    if (!m_done || m_checking || pin.empty() || m_lockout.isActive())
         return;
     tell(u"checking"_s);
     approve(
-        [pin = std::move(pin)](Vault &vault, const Request &request, Secret &key) {
-            return vault.approveWithPin(request.uid, request.key, pin, key);
+        [pin = std::move(pin), code = m_code](Vault &vault, const Request &request, Secret &key) {
+            return vault.approveWithPin(request.uid, request.key, pin, code, key);
         },
         [this](const Approval &approval) {
             const Result result = approval.answer.result;
             if (result != Result::Ok && m_fingerKey) {
                 fingerMatched(std::exchange(m_fingerKey, nullptr));
-            } else if (result == Result::WrongPin) {
+            } else if (result == Result::WrongPin || result == Result::WrongCode) {
                 tell(u"pin-wrong"_s);
             } else if (result == Result::LockedOut) {
                 tell(u"locked-out"_s, {{u"seconds"_s, approval.answer.seconds}});

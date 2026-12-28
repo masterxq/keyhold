@@ -38,6 +38,28 @@ void Worker::post(std::function<void()> work)
     });
 }
 
+quint64 Worker::login(uint32_t uid, Secret text)
+{
+    const quint64 number = ++m_logins;
+    auto shared = std::make_shared<Secret>(std::move(text));
+    post([this, uid, number, shared] {
+        bool answered = false;
+        const auto answer = [&](const Answer &result) {
+            answered = true;
+            QMetaObject::invokeMethod(this, [this, number, result] {
+                Q_EMIT loginAnswered(number, result);
+            });
+        };
+        try {
+            m_vault->login(uid, *shared, answer);
+        } catch (const std::bad_alloc &) {
+            if (!answered)
+                answer({Result::Unavailable});
+        }
+    });
+    return number;
+}
+
 void Worker::restoreSession(uint32_t uid, const std::string &name, Secret session)
 {
     auto shared = std::make_shared<Secret>(std::move(session));

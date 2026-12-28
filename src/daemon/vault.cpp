@@ -15,7 +15,6 @@ using backend::Client;
 using backend::FingerState;
 using backend::Method;
 using crypto::KeyPair;
-using crypto::LockedPair;
 using store::Load;
 using store::Previous;
 using BackendStatus = wire::Status;
@@ -24,10 +23,10 @@ Q_LOGGING_CATEGORY(lcVault, "keyhold.vault", QtInfoMsg)
 
 namespace
 {
-constexpr time_t RecoveryDraftSeconds = 15 * 60;
+constexpr time_t DraftSeconds = 60 * 60; ///< a code that is shown may wait this long for its confirmation
+constexpr time_t CodeKnownSeconds = 30 * 60; ///< after a login with the code
 constexpr size_t AppKeySize = 32;
 constexpr size_t MaxPin = 512;
-constexpr char Fallback[] = "software"; ///< the backend every machine has
 
 Answer answerOf(const backend::Outcome &outcome)
 {
@@ -75,15 +74,20 @@ struct Vault::Session {
     Secret wallet;
     Bytes fingerBlob;
     bool wrapLost = false;
-    bool settled = false; ///< the backend had its turn since the start
+    bool codeNeeded = false;
+    bool pinTrouble = false; ///< codeNeeded, though the blob is fine: only another PIN shows whether it is over
+    Secret setupPin; ///< before the set-up
 
-    struct RecoveryDraft {
-        Secret code;
+    std::optional<KeyPair> code; ///< of a login with the code
+    time_t codeUntil = 0;
+
+    struct Draft {
         store::Recovery recovery;
-        Secret wrappingKey; ///< may be empty when there are no keys
+        Secret wrappingKey;
+        std::optional<store::Wrap> wrap; ///< of the set-up
         time_t until = 0;
     };
-    std::optional<RecoveryDraft> draft;
+    std::optional<Draft> draft;
 };
 
 Vault::Vault(Settings settings, Account &account)
@@ -102,6 +106,8 @@ Vault::Session &Vault::sessionOf(uint32_t uid)
         session = std::make_unique<Session>();
     if (session->draft && session->draft->until < time(nullptr))
         session->draft.reset();
+    if (session->code && session->codeUntil < time(nullptr))
+        session->code.reset();
     return *session;
 }
 
@@ -118,16 +124,22 @@ bool Vault::unlocked(uint32_t uid) const
     return it != m_sessions.end() && !it->second->wallet.empty();
 }
 
-// ---- the PIN and the store
-
-Answer Vault::verify(uint32_t uid, const Secret &pin)
+bool Vault::codeNeeded(uint32_t uid) const
 {
-    if (!usablePin(pin))
+    const auto it = m_sessions.find(uid);
+    return it != m_sessions.end() && it->second->codeNeeded;
+}
+
+// ---- the account
+
+Answer Vault::checkAccount(uint32_t uid, const Secret &password)
+{
+    if (!usablePin(password))
         return {Result::WrongPin};
     const View id(reinterpret_cast<const uint8_t *>(&uid), sizeof uid);
     if (const uint32_t seconds = m_failures.wait(id))
         return {Result::LockedOut, seconds};
-    switch (m_account.check(uid, pin)) {
+    switch (m_account.check(uid, password)) {
     case BackendStatus::Ok:
         m_failures.success(id);
         return {};
@@ -141,83 +153,40 @@ Answer Vault::verify(uint32_t uid, const Secret &pin)
     }
 }
 
-// Changes nothing when a PIN is noted already: that is the one the backend knows.
-void Vault::notePin(User &user, const KeyPair &pair, const Secret &pin)
+bool Vault::settleLogin(uint32_t uid, const User &user)
 {
-    if (user.wrap && user.wrap->pinNote.empty() && !user.wrap->pinUnknown)
-        user.wrap->pinNote = crypto::seal(pair.publicKey, pin);
-    if (user.wrap)
-        user.wrap->nextCredential.clear();
+    // The mark first: with it a PIN is checked by us and, should we be gone, by whatever /etc/shadow has. The other way
+    // round there would be a moment in which only the code works and nobody says so.
+    if (!m_directory.mark(uid)) {
+        qCWarning(lcVault) << "cannot mark the account of user" << uid;
+        return false;
+    }
+    CRASH_POINT("code-marked");
+    if (user.recovery->loginHash.empty() || m_account.setLogin(uid, user.recovery->loginHash) != BackendStatus::Ok) {
+        qCWarning(lcVault) << "the recovery code of user" << uid << "is not a login yet; trying again at the next start";
+        return false;
+    }
+    return true;
 }
 
-void Vault::resealWallet(User &user, const Secret &password, View publicKey)
+void Vault::start()
 {
-    user.wallet = crypto::seal(publicKey, password);
-    user.walletRecovery = user.recovery ? crypto::seal(user.recovery->publicKey, password) : Bytes();
-    user.walletPlain.reset();
-}
-
-Answer Vault::openStore(uint32_t uid, const Secret &pin, User &user, std::optional<KeyPair> &pair)
-{
-    Session &session = sessionOf(uid);
-    const Load load = m_directory.load(uid, user);
-    if (load == Load::Damaged)
-        return {Result::Unavailable};
-    if (load == Load::None || user.walletPlain) {
-        pair = KeyPair::random();
-        user.pin = LockedPair::lock(*pair, pin);
-        Secret password = user.walletPlain ? std::move(*user.walletPlain) : newWalletPassword();
-        resealWallet(user, password, pair->publicKey);
-        // a password that is not on the disk must not be used for a wallet
-        if (!m_directory.save(uid, user, Previous::Drop))
-            return {Result::Unavailable};
-        session.wallet = std::move(password);
-        return {};
+    for (const uint32_t uid : m_directory.users()) {
+        User user;
+        if (m_directory.load(uid, user) == Load::Ok && user.setUp())
+            settleLogin(uid, user);
     }
-    pair = user.pin->unlock(pin);
-    if (pair && user.pinNext) {
-        // a change that did not get as far as the account
-        user.pinNext.reset();
-        m_directory.save(uid, user, Previous::Drop);
-    } else if (!pair && user.pinNext && (pair = user.pinNext->unlock(pin))) {
-        // a change that got as far as the account
-        user.pin = std::move(user.pinNext);
-        user.pinNext.reset();
-        m_directory.save(uid, user, Previous::Drop);
-    }
-    if (!pair && !session.wallet.empty()) {
-        // The PIN was changed behind our back, but the wallet is open. The backend keeps the PIN before, which nobody
-        // can tell it; see settleBackend().
-        qCInfo(lcVault) << "the PIN of user" << uid << "was changed elsewhere";
-        pair = KeyPair::random();
-        user.pin = LockedPair::lock(*pair, pin);
-        user.pinNext.reset();
-        if (user.wrap) {
-            user.wrap->pinNote.clear();
-            user.wrap->pinUnknown = true;
-            user.wrap->nextCredential.clear();
-        }
-        user.wrapBefore.reset();
-        resealWallet(user, session.wallet, pair->publicKey);
-        m_directory.save(uid, user, Previous::Drop);
-        return {};
-    }
-    if (!pair)
-        return {Result::WrongPin};
-    auto password = crypto::open(*pair, user.wallet);
-    if (!password)
-        return {Result::Unavailable};
-    session.wallet = std::move(*password);
-    return {};
 }
 
 // ---- the backend
 
-Answer Vault::open(const store::Wrap &wrap, const Secret &pin, Secret &wrappingKey) const
+Answer Vault::open(const store::Wrap &wrap, const Secret &pin, Secret &wrappingKey, bool *begun) const
 {
     Client client = this->client(wrap.backend);
     uint32_t operation = 0;
     backend::Outcome outcome{client.begin(wrap.blob, operation)};
+    if (begun)
+        *begun = outcome.status == BackendStatus::Ok;
     if (outcome.status == BackendStatus::Ok)
         outcome = client.authorizePin(operation, wrap.credential, pin);
     if (outcome.status == BackendStatus::Ok)
@@ -228,15 +197,18 @@ Answer Vault::open(const store::Wrap &wrap, const Secret &pin, Secret &wrappingK
 Answer Vault::openWrap(uint32_t uid, const User &user, const Secret &pin, Secret &wrappingKey)
 {
     if (!user.wrap)
-        return {Result::Unavailable};
-    const Answer answer = open(*user.wrap, pin, wrappingKey);
-    if (answer.ok() || answer.result == Result::KeyLost)
-        sessionOf(uid).wrapLost = !answer.ok();
+        return {Result::KeyLost};
+    if (!usablePin(pin))
+        return {Result::WrongPin};
+    Session &session = sessionOf(uid);
+    const Answer answer = open(*user.wrap, pin, wrappingKey, &session.pinTrouble);
+    session.codeNeeded = answer.result == Result::Unavailable || answer.result == Result::KeyLost;
+    if (answer.result != Result::Unavailable)
+        session.wrapLost = answer.result == Result::KeyLost;
     return answer;
 }
 
-// Makes a new enrolment with a backend. With a wrapping key it moves there, without there is a new one.
-Answer Vault::newWrap(User &user, const std::string &backend, const Secret &pin, Secret &wrappingKey)
+Answer Vault::newWrap(User &user, const std::string &backend, const Secret &pin, Secret &wrappingKey) const
 {
     store::Wrap wrap;
     wrap.backend = backend;
@@ -256,27 +228,17 @@ Answer Vault::newWrap(User &user, const std::string &backend, const Secret &pin,
     return {};
 }
 
-bool Vault::settlePin(store::Wrap &wrap, const KeyPair &pair, const Secret &pin) const
+bool Vault::openWallet(uint32_t uid, const User &user, const Secret &wrappingKey)
 {
-    if (wrap.pinNote.empty())
+    Session &session = sessionOf(uid);
+    if (!session.wallet.empty())
         return true;
-    const auto old = crypto::open(pair, wrap.pinNote);
-    if (old && !old->equals(pin)) {
-        Client client = this->client(wrap.backend);
-        Bytes credential;
-        const auto outcome = client.enrollPin(pin, wrap.credential, &*old, credential);
-        if (outcome.status == BackendStatus::WrongPin) {
-            // must not happen; asking again would only use up tries
-            wrap.pinUnknown = true;
-        } else if (outcome.status != BackendStatus::Ok) {
-            qCWarning(lcVault) << "backend" << wrap.backend.c_str() << "keeps the PIN before for now:" << wire::name(outcome.status);
-            return false;
-        } else {
-            CRASH_POINT("backend-enrolled");
-            wrap.credential = std::move(credential);
-        }
-    }
-    wrap.pinNote.clear();
+    auto password = store::openWallet(wrappingKey, user);
+    if (!password)
+        return false;
+    session.wallet = std::move(*password);
+    if (m_settings.walletOpened)
+        m_settings.walletOpened(uid);
     return true;
 }
 
@@ -285,152 +247,104 @@ void Vault::sealFinger(uint32_t uid, const User &user, const Secret &wrappingKey
     Client client = this->client(user.wrap->backend);
     backend::Capabilities capabilities;
     Bytes blob;
-    if (client.capabilities(capabilities) == BackendStatus::Ok && capabilities.fingerState == FingerState::Ready)
+    // a sensor that is off for a while leaves the one there is as good as it was
+    if (client.capabilities(capabilities) != BackendStatus::Ok || capabilities.fingerState == FingerState::NoSensor)
+        return;
+    if (capabilities.fingerState == FingerState::Ready)
         client.seal(Method::Finger, user.wrap->credential, wrappingKey, blob);
     sessionOf(uid).fingerBlob = std::move(blob);
 }
 
-// Another backend was configured since, or the hardware is back that was given up for software.
-void Vault::moveBackend(uint32_t uid, User &user, const KeyPair &pair, const Secret &pin, const Secret &wrappingKey)
+bool Vault::fingerReady(uint32_t uid, const User &user)
 {
-    backend::Capabilities capabilities;
-    if (client(m_settings.backend).capabilities(capabilities) != BackendStatus::Ok || capabilities.pin == backend::Level::None)
-        return;
-    const std::string from = user.wrap->backend;
-    if (user.wrapBefore && user.wrapBefore->backend == m_settings.backend) {
-        // Its own wrapping key first: it also opens the keys that could not be restored
-        store::Wrap before = *user.wrapBefore;
-        Secret beforeKey;
-        Answer answer{Result::Unavailable};
-        if (settlePin(before, pair, pin))
-            answer = before.pinUnknown ? Answer{Result::WrongPin} : open(before, pin, beforeKey);
-        if (answer.ok()) {
-            for (store::Key &key : user.keys) {
-                if (key.wrapId != user.wrap->id)
-                    continue;
-                const auto secret = store::openKey(wrappingKey, key);
-                if (!secret)
-                    return;
-                key.box = store::boxKey(beforeKey, key.app, key.name, *secret);
-                key.wrapId = before.id;
-            }
-            user.wrap = std::move(before);
-            user.wrapBefore.reset();
-            m_directory.save(uid, user, Previous::Drop);
-            qCInfo(lcVault) << "application keys are back in backend" << m_settings.backend.c_str();
-            return;
-        }
-        if (answer.result != Result::KeyLost && answer.result != Result::WrongPin)
-            return; // the next PIN tries again
-        user.wrapBefore.reset();
-    }
-    Secret same = wrappingKey.clone();
-    if (newWrap(user, m_settings.backend, pin, same).ok()) {
-        m_directory.save(uid, user, Previous::Drop);
-        qCInfo(lcVault) << "application keys moved from backend" << from.c_str() << "to" << m_settings.backend.c_str();
-    }
+    const Session &session = sessionOf(uid);
+    if (session.fingerBlob.empty())
+        return false;
+    Client client = this->client(user.wrap->backend);
+    uint32_t operation = 0;
+    return client.begin(session.fingerBlob, operation) == BackendStatus::Ok;
 }
 
-void Vault::settleBackend(uint32_t uid, User &user, const KeyPair &pair, const Secret &pin)
+void Vault::afterPin(uint32_t uid, const User &user, const Secret &wrappingKey)
 {
     Session &session = sessionOf(uid);
-    if (user.wrap && !user.wrap->pinNote.empty()) {
-        if (!settlePin(*user.wrap, pair, pin))
-            return;
-        m_directory.save(uid, user, Previous::Drop);
+    session.code.reset(); // the PIN works, so nothing has to be restored without a question
+    if (!fingerReady(uid, user))
+        sealFinger(uid, user, wrappingKey);
+}
+
+// ---- login
+
+std::optional<KeyPair> Vault::codeOf(const User &user, const Secret &text) const
+{
+    // the check character keeps an ordinary wrong PIN from the slow derivation
+    const auto parsed = code::parse(text);
+    if (!parsed || !user.recovery)
+        return {};
+    auto pair = code::keyPair(*parsed, user.recovery->salt, user.recovery->cost);
+    if (!pair || pair->publicKey != user.recovery->publicKey)
+        return {};
+    return pair;
+}
+
+void Vault::login(uint32_t uid, const Secret &text, const Answered &answered)
+{
+    User user;
+    const Load load = m_directory.load(uid, user);
+    if (load != Load::Ok || !user.setUp()) {
+        answered({load == Load::Damaged ? Result::Unavailable : Result::NotSetUp});
+        return;
     }
-    if (user.wrap && user.wrap->pinUnknown && !user.keys.empty()) {
-        // Only a finger gets at the key now. This PIN is enrolled already, so that one finger is all it takes.
-        if (user.wrap->nextCredential.empty()) {
-            Client client = this->client(user.wrap->backend);
-            if (client.enrollPin(pin, {}, nullptr, user.wrap->nextCredential).status == BackendStatus::Ok) {
-                CRASH_POINT("backend-enrolled");
-                m_directory.save(uid, user, Previous::Keep);
+    Session &session = sessionOf(uid);
+    if (auto pair = codeOf(user, text)) {
+        if (session.wallet.empty()) {
+            if (auto password = crypto::open(*pair, user.walletRecovery)) {
+                session.wallet = std::move(*password);
+                if (m_settings.walletOpened)
+                    m_settings.walletOpened(uid);
             }
         }
+        session.code = std::move(pair);
+        session.codeUntil = time(nullptr) + CodeKnownSeconds;
+        answered({});
         return;
     }
-
     Secret wrappingKey;
-    Answer answer = user.wrap && !user.wrap->pinUnknown ? openWrap(uid, user, pin, wrappingKey) : Answer{Result::KeyLost};
-    if (answer.result == Result::WrongPin) {
-        user.wrap->pinUnknown = true;
-        m_directory.save(uid, user, Previous::Keep);
-        if (user.keys.empty())
-            answer = {Result::KeyLost};
-    }
-    if (answer.result == Result::KeyLost && user.keys.empty()) {
-        // nothing depends on it
-        wrappingKey = {};
-        answer = newWrap(user, m_settings.backend, pin, wrappingKey);
-        if (answer.ok() && !m_directory.save(uid, user, Previous::Keep))
-            answer = {Result::Unavailable};
-        session.wrapLost = false;
-    }
-    if (!answer.ok()) {
-        qCWarning(lcVault) << "application keys are not available:"
-                           << (answer.result == Result::KeyLost ? "the backend lost their key" : "no answer from the backend");
-        session.fingerBlob.clear();
-        return;
-    }
-    if (user.wrap->backend != m_settings.backend) {
-        const std::string before = user.wrap->id;
-        moveBackend(uid, user, pair, pin, wrappingKey);
-        if (user.wrap->id != before && !openWrap(uid, user, pin, wrappingKey).ok())
-            return;
-    }
-    session.settled = true;
-    sealFinger(uid, user, wrappingKey);
+    const Answer answer = openWrap(uid, user, text, wrappingKey);
+    if (answer.ok())
+        openWallet(uid, user, wrappingKey);
+    if (answer.result == Result::KeyLost)
+        qCWarning(lcVault) << "the backend lost the keys of user" << uid << "- only the recovery code helps";
+    answered(answer.result == Result::KeyLost ? Answer{Result::Unavailable} : answer);
+    if (answer.ok())
+        afterPin(uid, user, wrappingKey);
 }
 
-// Nothing is left to do for the backend that needs a PIN.
-bool Vault::settled(const User &user) const
+void Vault::prepareSetup(uint32_t uid, const Secret &password)
 {
-    return user.pin && !user.pinNext && user.wrap && user.wrap->pinNote.empty() && !user.wrap->pinUnknown
-        && user.wrap->backend == m_settings.backend;
-}
-
-// ---- unlocking
-
-Answer Vault::unlock(uint32_t uid, const Secret &pin, const Secret *before)
-{
-    if (!usablePin(pin))
-        return {Result::WrongPin};
-    switch (m_account.check(uid, pin)) {
-    case BackendStatus::Ok:
-        break;
-    case BackendStatus::WrongPin:
-        return {Result::WrongPin};
-    default:
-        return {Result::Unavailable};
-    }
     User user;
-    std::optional<KeyPair> pair;
-    if (before && !before->equals(pin) && m_directory.load(uid, user) == Load::Ok && user.pin && !user.pin->unlock(pin)
-        && (pair = user.pin->unlock(*before))) {
-        // changed by another program, which told us
-        user.pin = LockedPair::lock(*pair, pin);
-        user.pinNext.reset();
-        notePin(user, *pair, *before);
-        m_directory.save(uid, user, Previous::Drop);
+    const Load load = m_directory.load(uid, user);
+    // whoever sent it: it counts only if it is the password
+    if (load != Load::Damaged && !user.setUp() && usablePin(password) && m_account.check(uid, password) == BackendStatus::Ok)
+        sessionOf(uid).setupPin = password.clone();
+}
+
+void Vault::probe(uint32_t uid)
+{
+    User user;
+    if (m_directory.load(uid, user) != Load::Ok || !user.wrap)
+        return;
+    Client client = this->client(user.wrap->backend);
+    uint32_t operation = 0;
+    const BackendStatus status = client.begin(user.wrap->blob, operation);
+    Session &session = sessionOf(uid);
+    if (status == BackendStatus::Ok) {
+        client.cancel(operation);
+        if (!session.codeNeeded || !session.pinTrouble)
+            session.codeNeeded = session.wrapLost = false;
+    } else if (status == BackendStatus::Lost) {
+        session.codeNeeded = session.wrapLost = true;
     }
-    const Answer answer = openStore(uid, pin, user, pair);
-    if (!answer.ok())
-        return answer;
-    if (m_settings.walletOpened)
-        m_settings.walletOpened(uid);
-    const Session &session = sessionOf(uid);
-    if (session.settled && settled(user)) {
-        // later unlocks have nothing to do unless there is a finger that could be ready and is not
-        Client client = this->client(user.wrap->backend);
-        backend::Capabilities capabilities;
-        uint32_t operation = 0;
-        if (client.capabilities(capabilities) != BackendStatus::Ok || capabilities.fingerState != FingerState::Ready
-            || (!session.fingerBlob.empty() && client.begin(session.fingerBlob, operation) == BackendStatus::Ok))
-            return {};
-    }
-    settleBackend(uid, user, *pair, pin);
-    return {};
 }
 
 Answer Vault::walletPassword(uint32_t uid, Secret &password)
@@ -440,21 +354,20 @@ Answer Vault::walletPassword(uint32_t uid, Secret &password)
         return {};
     }
     User user;
-    const Load load = m_directory.load(uid, user);
-    if (load == Load::Damaged)
+    switch (m_directory.load(uid, user)) {
+    case Load::Damaged:
         return {Result::Unavailable};
-    const AccountState state = m_account.state(uid);
-    if (state == AccountState::Unknown)
-        return {Result::Waiting, 5};
-    if (state == AccountState::HasPassword)
-        return {Result::Waiting};
-    if (load == Load::Ok && !user.walletPlain)
-        return {Result::NotSetUp};
-    if (load == Load::None) {
+    case Load::None:
         user.walletPlain = newWalletPassword();
+        // a password that is not on the disk must not be used for a wallet
         if (!m_directory.save(uid, user, Previous::Drop))
             return {Result::Unavailable};
+        break;
+    case Load::Ok:
+        break;
     }
+    if (!user.walletPlain)
+        return {Result::Waiting};
     password = std::move(*user.walletPlain);
     return {};
 }
@@ -472,7 +385,10 @@ Answer Vault::check(uint32_t uid, const User &user, const KeyRequest &request)
     const bool lost = key && isLost(uid, user, *key);
     switch (request.action) {
     case KeyRequest::Create:
-        return {!key || (lost && request.replaceLost) ? Result::Ok : Result::Exists};
+        if (key && !(lost && request.replaceLost))
+            return {Result::Exists};
+        // without a wrapping key there is nothing to protect a new one with
+        return {sessionOf(uid).wrapLost ? Result::Unavailable : Result::Ok};
     case KeyRequest::Get:
         return {!key ? Result::NotFound : lost ? Result::KeyLost : Result::Ok};
     case KeyRequest::Delete:
@@ -485,48 +401,52 @@ Vault::Plan Vault::prepare(uint32_t uid, const KeyRequest &request)
 {
     Session &session = sessionOf(uid);
     Plan plan;
-    if (m_account.state(uid) == AccountState::NoPassword) {
-        plan.answer = {Result::NotSetUp};
+    User user;
+    const Load load = m_directory.load(uid, user);
+    if (load == Load::Damaged || !user.setUp()) {
+        plan.answer = {load == Load::Damaged ? Result::Unavailable : Result::NotSetUp};
         return plan;
     }
-    User user;
-    if (m_directory.load(uid, user) == Load::Damaged) {
+    if (!user.wrap) {
         plan.answer = {Result::Unavailable};
         return plan;
     }
+    plan.backendSocket = m_settings.backendSocket(user.wrap->backend);
+    Client client = this->client(user.wrap->backend);
+    backend::Capabilities capabilities;
+    uint32_t operation = 0;
+    BackendStatus status = client.capabilities(capabilities);
+    if (status == BackendStatus::Ok)
+        status = client.begin(user.wrap->blob, operation);
+    if (status == BackendStatus::Ok)
+        client.cancel(operation);
+    if (status == BackendStatus::Lost || (status == BackendStatus::Ok && !session.pinTrouble))
+        session.wrapLost = status == BackendStatus::Lost;
+    if (status == BackendStatus::Ok && session.wrapLost)
+        status = BackendStatus::Lost; // the PIN is what it forgot
     plan.answer = check(uid, user, request);
+
+    if (status != BackendStatus::Ok) {
+        // the code still opens what can be recovered
+        const store::Key *key = user.find(request.app, request.name);
+        if (key && (request.action == KeyRequest::Delete || (request.action == KeyRequest::Get && !key->recovery.empty()))) {
+            plan.answer = {};
+            plan.code = true;
+        } else if (plan.answer.ok()) {
+            plan.answer = {Result::Unavailable};
+        }
+        return plan;
+    }
     if (!plan.answer.ok())
         return plan;
-
-    const std::string name = user.wrap ? user.wrap->backend : m_settings.backend;
-    plan.backendSocket = m_settings.backendSocket(name);
-    Client client = this->client(name);
-    backend::Capabilities capabilities;
-    BackendStatus status = client.capabilities(capabilities);
-    uint32_t operation = 0;
-    if (status == BackendStatus::Ok && user.wrap) {
-        status = client.begin(user.wrap->blob, operation);
-        if (status == BackendStatus::Ok)
-            client.cancel(operation);
-    }
-    if (status == BackendStatus::Lost) {
-        // the user is asked only for what can still be done: make a new key, or remove the lost one
-        session.wrapLost = true;
-        plan.answer = check(uid, user, request);
-        return plan;
-    }
-    if (status != BackendStatus::Ok) {
-        plan.answer = {Result::Unavailable};
-        return plan;
-    }
 
     if (capabilities.fingerState == FingerState::NoFinger)
         plan.hint = FingerHint::NoFinger;
     if (capabilities.fingerState == FingerState::NoSensor)
         plan.hint = FingerHint::Sensor;
-    if (capabilities.fingerState != FingerState::Ready || session.wrapLost)
+    if (capabilities.fingerState != FingerState::Ready)
         return plan;
-    if (!unlocked(uid)) {
+    if (session.fingerBlob.empty() && session.wallet.empty()) {
         plan.hint = FingerHint::FirstPin;
         return plan;
     }
@@ -547,10 +467,9 @@ Answer Vault::perform(uint32_t uid, User &user, const KeyRequest &request, const
 {
     if (const Answer answer = check(uid, user, request); !answer.ok())
         return answer;
-    const auto same = [&](const store::Key &entry) {
-        return entry.app == request.app && entry.name == request.name;
-    };
-    const auto entry = std::find_if(user.keys.begin(), user.keys.end(), same);
+    const auto entry = std::find_if(user.keys.begin(), user.keys.end(), [&](const store::Key &candidate) {
+        return candidate.app == request.app && candidate.name == request.name;
+    });
     switch (request.action) {
     case KeyRequest::Get: {
         auto opened = store::openKey(wrappingKey, *entry);
@@ -577,7 +496,7 @@ Answer Vault::perform(uint32_t uid, User &user, const KeyRequest &request, const
         made.recoverable = request.recoverable;
         made.wrapId = user.wrap->id;
         made.box = store::boxKey(wrappingKey, made.app, made.name, fresh);
-        if (made.recoverable && user.recovery)
+        if (made.recoverable)
             made.recovery = crypto::seal(user.recovery->publicKey, fresh);
         user.keys.push_back(std::move(made));
         // an application must never get a key that is not on the disk
@@ -593,74 +512,41 @@ Answer Vault::perform(uint32_t uid, User &user, const KeyRequest &request, const
 Answer Vault::approveWithFinger(uint32_t uid, const KeyRequest &request, const Secret &wrappingKey, Secret &key)
 {
     User user;
-    if (m_directory.load(uid, user) != Load::Ok || !user.wrap)
+    if (m_directory.load(uid, user) != Load::Ok || !user.setUp())
         return {Result::Unavailable};
-    if (user.wrap->pinUnknown && !user.wrap->nextCredential.empty()) {
-        // the finger stands in for the PIN nobody could tell the backend; from now on the present one works
-        Bytes blob;
-        if (client(user.wrap->backend).seal(Method::Pin, user.wrap->nextCredential, wrappingKey, blob) == BackendStatus::Ok) {
-            user.wrap->blob = std::move(blob);
-            user.wrap->credential = std::exchange(user.wrap->nextCredential, {});
-            user.wrap->pinUnknown = false;
-            m_directory.save(uid, user, Previous::Keep);
-        }
-    }
     return perform(uid, user, request, wrappingKey, key);
 }
 
-Answer Vault::approveWithPin(uint32_t uid, const KeyRequest &request, const Secret &pin, Secret &key)
+Answer Vault::approveWithPin(uint32_t uid, const KeyRequest &request, const Secret &text, bool code, Secret &key)
 {
-    Session &session = sessionOf(uid);
     User user;
-    std::optional<KeyPair> pair;
-    const Load load = m_directory.load(uid, user);
-    if (load == Load::Damaged)
+    if (m_directory.load(uid, user) != Load::Ok || !user.setUp())
         return {Result::Unavailable};
-
-    // Something is due before the backend knows this PIN and has the key: that takes the account's word for it.
-    // Otherwise the backend is the judge, with its own waiting times.
-    if (!settled(user) || session.wrapLost) {
-        if (const Answer answer = verify(uid, pin); !answer.ok())
-            return answer;
-        if (const Answer answer = openStore(uid, pin, user, pair); !answer.ok())
-            return {Result::Unavailable};
-        settleBackend(uid, user, *pair, pin);
+    if (const auto pair = codeOf(user, text)) {
         const store::Key *entry = user.find(request.app, request.name);
-        if (request.action == KeyRequest::Delete && entry && isLost(uid, user, *entry))
+        if (!entry)
+            return {request.action == KeyRequest::Create ? Result::Unavailable : Result::NotFound};
+        if (request.action == KeyRequest::Delete)
             return perform(uid, user, request, {}, key);
-        if (request.action == KeyRequest::Create && session.wrapLost) {
-            Secret wrappingKey;
-            if (!m_directory.archive(uid) || !newWrap(user, m_settings.backend, pin, wrappingKey).ok())
-                return {Result::Unavailable};
-            // from here on the other keys are lost because their wrapping key is another one
-            session.wrapLost = false;
-            const Answer answer = perform(uid, user, request, wrappingKey, key);
-            if (answer.ok())
-                sealFinger(uid, user, wrappingKey);
-            return answer;
-        }
-        // the PIN is right, but the backend cannot be made to agree now
-        if (!user.wrap || !user.wrap->pinNote.empty() || user.wrap->pinUnknown)
+        auto secret = request.action == KeyRequest::Get ? crypto::open(*pair, entry->recovery) : std::nullopt;
+        if (!secret)
             return {Result::Unavailable};
+        key = std::move(*secret);
+        return {};
     }
-
     Secret wrappingKey;
-    if (const Answer answer = openWrap(uid, user, pin, wrappingKey); !answer.ok())
-        return answer;
-    if (session.wallet.empty()) {
-        User again;
-        if (openStore(uid, pin, again, pair).ok() && m_settings.walletOpened)
-            m_settings.walletOpened(uid);
-    }
-    if (session.fingerBlob.empty())
-        sealFinger(uid, user, wrappingKey);
-    return perform(uid, user, request, wrappingKey, key);
+    if (const Answer answer = openWrap(uid, user, text, wrappingKey); !answer.ok())
+        return code && (answer.result == Result::Unavailable || answer.result == Result::KeyLost) ? Answer{Result::WrongCode} : answer;
+    openWallet(uid, user, wrappingKey);
+    const Answer answer = perform(uid, user, request, wrappingKey, key);
+    afterPin(uid, user, wrappingKey);
+    return answer;
 }
 
 void Vault::takeBack(uint32_t uid, const KeyRequest &request)
 {
     User user;
-    if (request.action != KeyRequest::Create || m_directory.load(uid, user) != Load::Ok)
+    if (request.action != KeyRequest::Create || m_directory.load(uid, user) != Load::Ok || !user.setUp())
         return;
     std::erase_if(user.keys, [&](const store::Key &key) {
         return key.app == request.app && key.name == request.name;
@@ -697,128 +583,151 @@ void Vault::list(uint32_t uid, const std::string &app, const std::function<void(
 
 Vault::Status Vault::status(uint32_t uid)
 {
+    const Session &session = sessionOf(uid);
     Status status;
-    status.pinSet = m_account.state(uid) == AccountState::HasPassword;
-    status.unlocked = unlocked(uid);
-    status.backend = m_settings.backend;
+    status.prepared = !session.setupPin.empty();
+    status.backend = status.defaultBackend = m_settings.backend;
     User user;
     const Load load = m_directory.load(uid, user);
-    status.lost = load == Load::Damaged;
-    if (user.recovery) {
-        status.recoverySet = true;
-        status.recoveryCreated = user.recovery->created;
+    status.setUp = user.setUp();
+    status.unlocked = unlocked(uid) || (load != Load::Damaged && !status.setUp);
+    if (user.wrap) {
+        status.backend = user.wrap->backend;
+        probe(uid);
     }
+    status.lost = load == Load::Damaged || (status.setUp && (!user.wrap || session.wrapLost));
+    if (user.recovery)
+        status.recoveryCreated = user.recovery->created;
     for (const store::Key &key : user.keys) {
         if (isLost(uid, user, key))
             status.lostKeys.emplace_back(key.app, key.name);
     }
     status.lost = status.lost || !status.lostKeys.empty();
-    if (user.wrap)
-        status.backend = user.wrap->backend;
-    status.silent = client(status.backend).capabilities(status.capabilities) != BackendStatus::Ok && !user.keys.empty();
+    status.newPin = client(status.backend).capabilities(status.capabilities) == BackendStatus::Ok
+        && status.capabilities.pin != backend::Level::None;
+    status.silent = !status.newPin || session.codeNeeded;
+    status.codeKnown = session.code.has_value();
     return status;
 }
 
-Answer Vault::changePin(uint32_t uid, const Secret &old, const Secret &pin)
+Answer Vault::draftRecovery(uint32_t uid, User &user, const Secret &pin, Secret &shownCode)
 {
-    if (!usablePin(pin))
-        return {Result::InvalidArgument};
-    if (const Answer answer = verify(uid, old); !answer.ok())
-        return answer;
-    if (old.equals(pin))
-        return {};
-    User user;
-    std::optional<KeyPair> pair;
-    if (!openStore(uid, old, user, pair).ok()) {
-        // nothing of ours opens with the old PIN, so nothing is lost by the new one
-        return {m_account.change(uid, old, pin) == BackendStatus::Ok ? Result::Ok : Result::Unavailable};
-    }
-
-    // Both PINs open the store while the account changes. The PIN the backend knows is noted for the case that it
-    // does not answer afterwards; the note opens with any later PIN, as those only wrap the same pair again.
-    user.pinNext = LockedPair::lock(*pair, pin);
-    notePin(user, *pair, old);
-    if (!m_directory.save(uid, user, Previous::Drop))
-        return {Result::Unavailable};
-    CRASH_POINT("pin-prepared");
-    if (m_account.change(uid, old, pin) != BackendStatus::Ok && m_account.check(uid, pin) != BackendStatus::Ok) {
-        if (m_account.check(uid, old) == BackendStatus::Ok) {
-            // the note does no harm: it says what is true
-            user.pinNext.reset();
-            m_directory.save(uid, user, Previous::Drop);
-        }
-        // else nobody knows; the next PIN will tell
-        return {Result::Unavailable};
-    }
-    CRASH_POINT("pin-account-changed");
-    user.pin = std::move(user.pinNext);
-    user.pinNext.reset();
-    m_directory.save(uid, user, Previous::Drop);
-    CRASH_POINT("pin-committed");
-    settleBackend(uid, user, *pair, pin);
-    return {};
-}
-
-Answer Vault::beginRecovery(uint32_t uid, const Secret &pin, Secret &shownCode)
-{
-    if (const Answer answer = verify(uid, pin); !answer.ok())
-        return answer;
-    User user;
-    std::optional<KeyPair> pair;
-    if (!openStore(uid, pin, user, pair).ok())
-        return {Result::Unavailable};
-    settleBackend(uid, user, *pair, pin);
-    Session::RecoveryDraft draft;
-    if (!user.keys.empty()) {
+    Session::Draft draft;
+    if (user.setUp()) {
+        if (const Answer answer = openWrap(uid, user, pin, draft.wrappingKey); !answer.ok())
+            return answer;
         // a new code ends the old one, which may be all that is left for a lost key
         for (const store::Key &key : user.keys) {
             if (isLost(uid, user, key))
                 return {Result::KeyLost};
         }
+    } else {
+        if (const Answer answer = newWrap(user, m_settings.backend, pin, draft.wrappingKey); !answer.ok())
+            return answer;
+        draft.wrap = user.wrap;
     }
-    if (!openWrap(uid, user, pin, draft.wrappingKey).ok() && !user.keys.empty())
-        return {Result::Unavailable};
-    draft.code = code::generate();
+    const Secret code = code::generate();
     draft.recovery.salt = crypto::randomBytes(crypto::SaltSize);
     draft.recovery.cost = crypto::codeCost();
-    const auto recoveryPair = code::keyPair(draft.code, draft.recovery.salt, draft.recovery.cost);
-    if (!recoveryPair)
+    const auto pair = code::keyPair(code, draft.recovery.salt, draft.recovery.cost);
+    draft.recovery.loginHash = code::loginHash(code);
+    if (!pair || draft.recovery.loginHash.empty())
         return {Result::Unavailable};
-    draft.recovery.publicKey = recoveryPair->publicKey;
-    draft.until = time(nullptr) + RecoveryDraftSeconds;
-    shownCode = code::format(draft.code);
+    draft.recovery.publicKey = pair->publicKey;
+    draft.until = time(nullptr) + DraftSeconds;
+    shownCode = code::format(code);
     sessionOf(uid).draft = std::move(draft);
     return {};
 }
 
-Answer Vault::confirmRecovery(uint32_t uid, unsigned group, const Secret &typed)
+Answer Vault::beginRecovery(uint32_t uid, const Secret &pin, Secret &shownCode)
+{
+    User user;
+    if (m_directory.load(uid, user) == Load::Damaged)
+        return {Result::Unavailable};
+    if (!usablePin(pin))
+        return {Result::InvalidArgument};
+    if (!user.setUp()) {
+        const AccountState state = m_account.state(uid);
+        if (state == AccountState::Unknown)
+            return {Result::Unavailable};
+        // an account without a password gets its PIN here
+        if (state == AccountState::HasPassword) {
+            if (const Answer answer = checkAccount(uid, pin); !answer.ok())
+                return answer;
+        }
+    }
+    return draftRecovery(uid, user, pin, shownCode);
+}
+
+Answer Vault::beginPreparedSetup(uint32_t uid, Secret &shownCode)
+{
+    User user;
+    if (m_directory.load(uid, user) == Load::Damaged)
+        return {Result::Unavailable};
+    if (user.setUp())
+        return {Result::Exists};
+    const Secret pin = sessionOf(uid).setupPin.clone();
+    if (pin.empty())
+        return {Result::NotSetUp};
+    // it may have been changed since
+    if (const Answer answer = checkAccount(uid, pin); !answer.ok()) {
+        sessionOf(uid).setupPin = {};
+        return answer;
+    }
+    return draftRecovery(uid, user, pin, shownCode);
+}
+
+Answer Vault::confirmRecovery(uint32_t uid)
 {
     Session &session = sessionOf(uid);
     if (!session.draft)
         return {Result::NotFound};
-    if (group >= code::Groups)
-        return {Result::InvalidArgument};
-    if (!code::groupMatches(session.draft->code, group, typed))
-        return {Result::WrongCode};
+    const Session::Draft &draft = *session.draft;
     User user;
-    if (m_directory.load(uid, user) != Load::Ok || session.wallet.empty() || !user.pin)
+    if (m_directory.load(uid, user) == Load::Damaged || user.setUp() == draft.wrap.has_value())
         return {Result::Unavailable};
-    user.recovery = session.draft->recovery;
+    std::optional<Secret> wallet;
+    if (user.setUp()) {
+        wallet = store::openWallet(draft.wrappingKey, user);
+    } else {
+        user.wrap = draft.wrap;
+        wallet = user.walletPlain ? std::move(user.walletPlain) : newWalletPassword();
+        user.walletPlain.reset();
+    }
+    if (!wallet)
+        return {Result::Unavailable}; // restored meanwhile
+    user.recovery = draft.recovery;
     user.recovery->created = time(nullptr);
+    user.wallet = store::boxWallet(draft.wrappingKey, *wallet);
+    user.walletRecovery = crypto::seal(user.recovery->publicKey, *wallet);
     for (store::Key &key : user.keys) {
         key.recovery.clear();
         if (!key.recoverable)
             continue;
-        const auto secret = store::openKey(session.draft->wrappingKey, key);
+        const auto secret = store::openKey(draft.wrappingKey, key);
         if (!secret)
-            return {Result::Unavailable}; // made with another wrapping key meanwhile; the user starts again
+            return {Result::Unavailable};
         key.recovery = crypto::seal(user.recovery->publicKey, *secret);
     }
-    resealWallet(user, session.wallet, user.pin->publicKey);
-    // the version before still opens with the old code
+    // the version before opens with the old code, or with nothing at all
     if (!m_directory.save(uid, user, Previous::Drop))
         return {Result::Unavailable};
+    CRASH_POINT("code-stored");
+    // From here on the PIN works through us, the code through us, and /etc/shadow is one of the two. If it cannot be
+    // written now, the next start does it.
+    settleLogin(uid, user);
+    CRASH_POINT("code-done");
+    session.setupPin = {};
+    if (session.wallet.empty()) {
+        session.wallet = std::move(*wallet);
+        if (m_settings.walletOpened)
+            m_settings.walletOpened(uid);
+    }
+    const Secret wrappingKey = std::move(session.draft->wrappingKey);
     session.draft.reset();
+    session.code.reset();
+    sealFinger(uid, user, wrappingKey);
     return {};
 }
 
@@ -827,78 +736,103 @@ void Vault::cancelRecovery(uint32_t uid)
     sessionOf(uid).draft.reset();
 }
 
+Answer Vault::changePin(uint32_t uid, const Secret &old, const Secret &pin)
+{
+    if (!usablePin(pin))
+        return {Result::InvalidArgument};
+    if (!usablePin(old))
+        return {Result::WrongPin};
+    User user;
+    if (m_directory.load(uid, user) == Load::Damaged)
+        return {Result::Unavailable};
+    if (!user.setUp())
+        return {Result::NotSetUp};
+    if (!user.wrap)
+        return {Result::Unavailable};
+    // a new PIN for something that does not open any more would only look like a success
+    Client client = this->client(user.wrap->backend);
+    uint32_t operation = 0;
+    if (client.begin(user.wrap->blob, operation) != BackendStatus::Ok)
+        return {Result::Unavailable};
+    client.cancel(operation);
+    Bytes credential;
+    const Answer answer = answerOf(client.enrollPin(pin, user.wrap->credential, &old, credential));
+    if (!answer.ok())
+        return answer.result == Result::KeyLost ? Answer{Result::Unavailable} : answer;
+    CRASH_POINT("backend-enrolled");
+    user.wrap->credential = std::move(credential);
+    // both credentials open the same, so the only thing that matters is that no version with the old one stays
+    return {m_directory.save(uid, user, Previous::Drop) ? Result::Ok : Result::Unavailable};
+}
+
 Answer Vault::restore(uint32_t uid, const Secret &typedCode, const Secret &pin, Restored &restored)
 {
+    return restoreIn({}, uid, typedCode, pin, restored);
+}
+
+Answer Vault::restoreIn(const std::string &backend, uint32_t uid, const Secret &typedCode, const Secret &pin, Restored &restored)
+{
+    if (!usablePin(pin))
+        return {Result::InvalidArgument};
+    restored = {};
+    Session &session = sessionOf(uid);
     const auto parsed = code::parse(typedCode);
-    if (!parsed)
+    if (!typedCode.empty() && !parsed)
         return {Result::BadCode};
-    if (const Answer answer = verify(uid, pin); !answer.ok())
-        return answer;
     User user;
     const Load load = m_directory.load(uid, user);
-    if (load == Load::Damaged)
-        return {Result::Unavailable};
-    if (load == Load::None || !user.recovery)
-        return {Result::NotFound};
-    const auto recovery = code::keyPair(*parsed, user.recovery->salt, user.recovery->cost);
-    if (!recovery || recovery->publicKey != user.recovery->publicKey)
-        return {Result::WrongCode};
-    if (!m_directory.archive(uid))
-        return {Result::Unavailable};
-
-    Session &session = sessionOf(uid);
     std::optional<KeyPair> pair;
-    if (!openStore(uid, pin, user, pair).ok()) {
-        auto password = crypto::open(*recovery, user.walletRecovery);
-        if (!password)
+    if (load == Load::Ok && user.setUp()) {
+        if (parsed)
+            pair = codeOf(user, *parsed);
+        else if (session.code)
+            pair = KeyPair::fromSecret(session.code->secret.clone());
+        if (!pair)
+            return {parsed ? Result::WrongCode : Result::NotFound};
+        if (!m_directory.archive(uid))
             return {Result::Unavailable};
-        pair = KeyPair::random();
-        user.pin = LockedPair::lock(*pair, pin);
-        user.pinNext.reset();
-        if (user.wrap) {
-            // sealed to the pair that is gone
-            user.wrap->pinNote.clear();
-            user.wrap->pinUnknown = true;
-            user.wrap->nextCredential.clear();
-        }
-        user.wrapBefore.reset();
-        resealWallet(user, *password, pair->publicKey);
-        if (!m_directory.save(uid, user, Previous::Drop))
+    } else {
+        // The store is gone or damaged, but the account still has the code as its login: the user starts with a new
+        // store under the same code.
+        if (!parsed)
+            return {Result::NotFound};
+        if (const Answer answer = checkAccount(uid, code::format(*parsed)); !answer.ok())
+            return answer.result == Result::WrongPin ? Answer{Result::WrongCode} : answer;
+        if (!m_directory.archive(uid))
             return {Result::Unavailable};
-        session.wallet = std::move(*password);
+        store::Recovery recovery;
+        recovery.salt = crypto::randomBytes(crypto::SaltSize);
+        recovery.cost = crypto::codeCost();
+        recovery.loginHash = code::loginHash(*parsed);
+        recovery.created = time(nullptr);
+        pair = code::keyPair(*parsed, recovery.salt, recovery.cost);
+        if (!pair || recovery.loginHash.empty())
+            return {Result::Unavailable};
+        recovery.publicKey = pair->publicKey;
+        const Secret password = user.walletPlain ? std::move(*user.walletPlain) : newWalletPassword();
+        user = {};
+        user.recovery = std::move(recovery);
+        user.walletRecovery = crypto::seal(user.recovery->publicKey, password);
     }
-    restored.wallet = true;
-    if (m_settings.walletOpened)
-        m_settings.walletOpened(uid);
-    if (user.keys.empty()) {
-        settleBackend(uid, user, *pair, pin);
-        return {};
-    }
+    const auto wallet = crypto::open(*pair, user.walletRecovery);
+    if (!wallet)
+        return {Result::Unavailable};
+    restored.wallet = load == Load::Ok;
 
-    settleBackend(uid, user, *pair, pin);
+    // The PIN may still be the one the backend knows; then nothing was lost
     Secret wrappingKey;
-    Answer answer = user.wrap && user.wrap->pinUnknown ? Answer{Result::WrongPin} : openWrap(uid, user, pin, wrappingKey);
-    if (answer.result == Result::KeyLost || answer.result == Result::WrongPin) {
+    const std::string used = user.wrap ? user.wrap->backend : m_settings.backend;
+    const bool stays = backend.empty() || backend == used;
+    if (!stays || !openWrap(uid, user, pin, wrappingKey).ok()) {
         wrappingKey = {};
-        answer = newWrap(user, m_settings.backend, pin, wrappingKey);
+        if (!newWrap(user, stays ? used : backend, pin, wrappingKey).ok())
+            return {Result::Unavailable};
     }
-    if (answer.result == Result::Unavailable && (!user.wrap || user.wrap->backend != Fallback)) {
-        // The user wants his keys now, and the hardware does not answer. What it holds is kept for the day it does.
-        const std::optional<store::Wrap> before = user.wrap;
-        wrappingKey = {};
-        answer = newWrap(user, Fallback, pin, wrappingKey);
-        if (answer.ok() && before && !before->pinUnknown) {
-            user.wrapBefore = before;
-            if (user.wrapBefore->pinNote.empty())
-                user.wrapBefore->pinNote = crypto::seal(pair->publicKey, pin);
-        }
-        if (answer.ok())
-            qCWarning(lcVault) << "application keys restored to software, as the hardware does not answer";
-    }
+    user.wallet = store::boxWallet(wrappingKey, *wallet);
     for (store::Key &key : user.keys) {
-        if (answer.ok() && key.wrapId == user.wrap->id)
+        if (key.wrapId == user.wrap->id)
             continue;
-        const auto secret = answer.ok() && !key.recovery.empty() ? crypto::open(*recovery, key.recovery) : std::nullopt;
+        const auto secret = key.recovery.empty() ? std::nullopt : crypto::open(*pair, key.recovery);
         if (!secret) {
             ++restored.missing;
             continue;
@@ -907,57 +841,63 @@ Answer Vault::restore(uint32_t uid, const Secret &typedCode, const Secret &pin, 
         key.wrapId = user.wrap->id;
         ++restored.keys;
     }
-    if (answer.result == Result::LockedOut)
-        return answer;
-    if (!answer.ok())
-        return {}; // the wallet is back; the keys stay as they are for the next try
     if (!m_directory.save(uid, user, Previous::Drop))
         return {Result::Unavailable};
-    session.wrapLost = false;
+    settleLogin(uid, user);
+    session.wrapLost = session.codeNeeded = session.pinTrouble = false;
+    session.code.reset();
+    session.wallet = wallet->clone();
+    if (m_settings.walletOpened)
+        m_settings.walletOpened(uid);
+    sealFinger(uid, user, wrappingKey);
+    return {};
+}
+
+Answer Vault::switchBackend(uint32_t uid, const Secret &text, const Secret &newPin, Restored &restored)
+{
+    restored = {};
+    User user;
+    if (m_directory.load(uid, user) != Load::Ok)
+        return {Result::Unavailable};
+    if (!user.setUp())
+        return {Result::NotSetUp};
+    if (user.wrap && user.wrap->backend == m_settings.backend)
+        return {Result::Exists};
+    if (codeOf(user, text))
+        return restoreIn(m_settings.backend, uid, text, newPin, restored);
+    if (!user.wrap)
+        return {Result::Unavailable};
+    // the wrapping key stays, so one write moves everything
+    Secret wrappingKey;
+    if (const Answer answer = open(*user.wrap, text, wrappingKey); !answer.ok())
+        return answer;
+    if (!newWrap(user, m_settings.backend, text, wrappingKey).ok() || !m_directory.save(uid, user, Previous::Drop))
+        return {Result::Unavailable};
+    restored.wallet = true;
+    restored.keys = uint32_t(user.keys.size());
+    Session &session = sessionOf(uid);
+    session.wrapLost = session.codeNeeded = session.pinTrouble = false;
+    openWallet(uid, user, wrappingKey);
     sealFinger(uid, user, wrappingKey);
     return {};
 }
 
 Answer Vault::startOver(uint32_t uid, const Secret &pin)
 {
-    if (const Answer answer = verify(uid, pin); !answer.ok())
-        return answer;
+    User user;
+    if (m_directory.load(uid, user) != Load::Ok)
+        return {Result::Unavailable};
+    if (!user.setUp())
+        return {Result::NotSetUp};
+    Secret wrappingKey;
+    if (const Answer answer = openWrap(uid, user, pin, wrappingKey); !answer.ok())
+        return answer.result == Result::KeyLost ? Answer{Result::Unavailable} : answer;
     if (!m_directory.archive(uid))
         return {Result::Unavailable};
-    Session &session = sessionOf(uid);
-    User user;
-    std::optional<KeyPair> pair;
-    if (!openStore(uid, pin, user, pair).ok()) {
-        Secret password = newWalletPassword();
-        pair = KeyPair::random();
-        user.pin = LockedPair::lock(*pair, pin);
-        user.pinNext.reset();
-        if (user.wrap)
-            user.wrap->pinUnknown = true;
-        resealWallet(user, password, pair->publicKey);
-        session.wallet = std::move(password);
-    }
-    Secret wrappingKey;
-    const bool settledPin = !user.wrap || settlePin(*user.wrap, *pair, pin);
-    const Result result = user.wrap && user.wrap->pinUnknown ? Result::WrongPin
-        : settledPin                                         ? openWrap(uid, user, pin, wrappingKey).result
-                                                             : Result::Unavailable;
-    // not a key that a finger still opens
-    if (result == Result::KeyLost || (result == Result::WrongPin && session.fingerBlob.empty())) {
-        user.keys.clear();
-        user.wrap.reset();
-    }
     std::erase_if(user.keys, [&](const store::Key &key) {
         return isLost(uid, user, key);
     });
-    user.wrapBefore.reset();
-    if (!m_directory.save(uid, user, Previous::Drop))
-        return {Result::Unavailable};
-    session.wrapLost = false;
-    if (m_settings.walletOpened)
-        m_settings.walletOpened(uid);
-    settleBackend(uid, user, *pair, pin);
-    return {};
+    return {m_directory.save(uid, user, Previous::Drop) ? Result::Ok : Result::Unavailable};
 }
 
 // ---- across a restart

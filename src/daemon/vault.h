@@ -25,6 +25,7 @@ enum class Result {
     LockedOut,
     BadCode,
     WrongCode,
+    Denied, ///< not for this program
 };
 
 struct Answer {
@@ -46,30 +47,43 @@ struct KeyRequest {
 
 struct Settings {
     std::string stateDirectory;
-    std::string backend; ///< name of the configured one
+    std::string backend; ///< name of the default one, for new set-ups
     std::function<std::string(const std::string &name)> backendSocket;
-    int backendTimeoutMs = 10000;
-    /// Called in the middle of unlock(), as soon as walletPassword() has an answer; the backend may take longer.
+    int backendTimeoutMs = 8000;
+    /// Called as soon as walletPassword() has an answer, while the operation that opened it may still go on.
     std::function<void(uint32_t uid)> walletOpened;
 };
 
 /// Everything keyhold does with secrets, one user at a time and without a user interface. Calls block (Argon2, the
 /// backend, PAM), so it lives in one worker thread.
 ///
-/// The order of the writes is what keeps a crash harmless: whatever PIN the account accepts afterwards opens the store,
-/// and nothing is ever given up before its replacement is on the disk.
+/// The backend is the only one that knows the PIN. What it releases is the key-encryption key ("wrapping key"), which
+/// opens the password of the wallet and the application keys; the recovery code opens the same without it. Every
+/// change is one write, and nothing is given up before its replacement is on the disk.
 class Vault
 {
 public:
     Vault(Settings settings, Account &account);
     ~Vault();
 
-    // ---- unlocking
+    // ---- login
 
-    /// A PIN that was typed somewhere; checked against the account first, whoever sent it.
-    /// The one before is there when the PIN was just changed through PAM.
-    Answer unlock(uint32_t uid, const Secret &pin, const Secret *before = nullptr);
-    /// Ok, Waiting (seconds: ask again then, the account did not answer), NotSetUp (had a PIN, has none now) or Unavailable.
+    /// Completes what a crash left undone, and puts the hash of the code back where something else replaced it. For
+    /// every user that is set up.
+    void start();
+
+    using Answered = std::function<void(Answer)>;
+    /// A PIN or a code from the login. The answer comes through the callback as soon as it is known; what is left to do
+    /// follows. NotSetUp: not ours to say. Unavailable: only the code helps.
+    void login(uint32_t uid, const Secret &text, const Answered &answered);
+    /// The password of an account that is not set up, accepted by the login. Kept in memory for beginPreparedSetup().
+    void prepareSetup(uint32_t uid, const Secret &password);
+    /// Whether the last PIN could not be checked, so that the lock screen should ask for the code.
+    bool codeNeeded(uint32_t uid) const;
+    /// Looks whether the backend answers again.
+    void probe(uint32_t uid);
+
+    /// Ok, Waiting or Unavailable.
     Answer walletPassword(uint32_t uid, Secret &password);
     bool unlocked(uint32_t uid) const;
 
@@ -77,13 +91,15 @@ public:
 
     struct Plan {
         Answer answer; ///< Ok: ask the user
+        bool code = false; ///< for the code, as the backend does not know the PIN right now
         Bytes fingerBlob; ///< empty: no finger, see hint
         FingerHint hint = FingerHint::None;
         std::string backendSocket;
     };
     Plan prepare(uint32_t uid, const KeyRequest &request);
-    /// After the user typed the PIN in the prompt. The key is empty for Delete.
-    Answer approveWithPin(uint32_t uid, const KeyRequest &request, const Secret &pin, Secret &key);
+    /// After the user typed the PIN in the prompt, or the code: then WrongCode for everything else. The key is empty for
+    /// Delete.
+    Answer approveWithPin(uint32_t uid, const KeyRequest &request, const Secret &text, bool code, Secret &key);
     /// After a finger opened the finger blob.
     Answer approveWithFinger(uint32_t uid, const KeyRequest &request, const Secret &wrappingKey, Secret &key);
 
@@ -101,30 +117,39 @@ public:
     // ---- settings
 
     struct Status {
-        bool pinSet = false;
+        bool setUp = false;
+        bool prepared = false;
         bool unlocked = false;
-        bool recoverySet = false;
         int64_t recoveryCreated = 0;
         bool lost = false;
-        bool silent = false; ///< there are keys, but their backend does not answer
+        bool silent = false; ///< the backend does not answer, or not to the PIN
+        bool newPin = false; ///< restore() can set a PIN now
+        bool codeKnown = false;
         std::vector<std::pair<std::string, std::string>> lostKeys;
-        std::string backend;
+        std::string backend; ///< the one in use
+        std::string defaultBackend; ///< the one for new set-ups
         backend::Capabilities capabilities;
     };
     Status status(uint32_t uid);
 
-    Answer changePin(uint32_t uid, const Secret &old, const Secret &pin);
+    /// A new code, valid once confirmRecovery() says that it was shown. The first one sets the account up.
     Answer beginRecovery(uint32_t uid, const Secret &pin, Secret &shownCode);
-    /// WrongCode: this is not the group; may be tried again.
-    Answer confirmRecovery(uint32_t uid, unsigned group, const Secret &typed);
+    Answer beginPreparedSetup(uint32_t uid, Secret &shownCode);
+    Answer confirmRecovery(uint32_t uid);
     void cancelRecovery(uint32_t uid);
+
+    Answer changePin(uint32_t uid, const Secret &old, const Secret &pin);
 
     struct Restored {
         bool wallet = false;
         uint32_t keys = 0;
         uint32_t missing = 0;
     };
+    /// An empty code: the one of the last login, for a while after it.
+    /// Stays with the backend in use; Unavailable when that does not answer.
     Answer restore(uint32_t uid, const Secret &typedCode, const Secret &pin, Restored &restored);
+    /// Moves everything to the default backend, with the PIN, or with the code and a new PIN. Exists: it is there.
+    Answer switchBackend(uint32_t uid, const Secret &text, const Secret &newPin, Restored &restored);
     Answer startOver(uint32_t uid, const Secret &pin);
 
     // ---- across a restart of the service
@@ -138,28 +163,32 @@ private:
     using User = store::User;
 
     Session &sessionOf(uint32_t uid);
-    /// A PIN typed into one of our own dialogs: account check with waiting times.
-    Answer verify(uint32_t uid, const Secret &pin);
-    /// The store opened with a PIN the account accepted; leftovers of an interrupted change are cleared.
-    /// WrongPin: the account knows this PIN, the store does not.
-    Answer openStore(uint32_t uid, const Secret &pin, User &user, std::optional<crypto::KeyPair> &pair);
-    /// Everything that is due at the backend once the right PIN is at hand. Never fails the caller: what does not work
-    /// now is done at the next PIN.
-    void settleBackend(uint32_t uid, User &user, const crypto::KeyPair &pair, const Secret &pin);
-    Answer openWrap(uint32_t uid, const User &user, const Secret &pin, Secret &wrappingKey);
-    Answer open(const store::Wrap &wrap, const Secret &pin, Secret &wrappingKey) const;
-    Answer newWrap(User &user, const std::string &backend, const Secret &pin, Secret &wrappingKey);
-    /// Brings the credential to the present PIN where the one before is noted. False: not now.
-    bool settlePin(store::Wrap &wrap, const crypto::KeyPair &pair, const Secret &pin) const;
-    void moveBackend(uint32_t uid, User &user, const crypto::KeyPair &pair, const Secret &pin, const Secret &wrappingKey);
-    bool settled(const User &user) const;
-    void sealFinger(uint32_t uid, const User &user, const Secret &wrappingKey);
-    Answer perform(uint32_t uid, User &user, const KeyRequest &request, const Secret &wrappingKey, Secret &key);
-    Answer check(uint32_t uid, const User &user, const KeyRequest &request);
-    bool isLost(uint32_t uid, const User &user, const store::Key &key);
-    static void notePin(User &user, const crypto::KeyPair &pair, const Secret &pin);
-    void resealWallet(User &user, const Secret &password, View publicKey);
     backend::Client client(const std::string &backend) const;
+    /// The password of an account that is not set up, with waiting times.
+    Answer checkAccount(uint32_t uid, const Secret &password);
+    /// Marks the account and brings /etc/shadow in line with the store.
+    bool settleLogin(uint32_t uid, const User &user);
+
+    /// begun: the backend knew the blob, whatever came of the PIN.
+    Answer open(const store::Wrap &wrap, const Secret &pin, Secret &wrappingKey, bool *begun = nullptr) const;
+    Answer openWrap(uint32_t uid, const User &user, const Secret &pin, Secret &wrappingKey);
+    /// With a wrapping key the present one moves to this backend, without there is a new one.
+    Answer newWrap(User &user, const std::string &backend, const Secret &pin, Secret &wrappingKey) const;
+    /// Backend empty: the one in use.
+    Answer restoreIn(const std::string &backend, uint32_t uid, const Secret &typedCode, const Secret &pin, Restored &restored);
+    bool openWallet(uint32_t uid, const User &user, const Secret &wrappingKey);
+    void sealFinger(uint32_t uid, const User &user, const Secret &wrappingKey);
+    bool fingerReady(uint32_t uid, const User &user);
+    /// What can be done once a PIN opened everything.
+    void afterPin(uint32_t uid, const User &user, const Secret &wrappingKey);
+
+    /// The pair of a text that is the valid code of this store.
+    std::optional<crypto::KeyPair> codeOf(const User &user, const Secret &text) const;
+    Answer draftRecovery(uint32_t uid, User &user, const Secret &pin, Secret &shownCode);
+
+    Answer check(uint32_t uid, const User &user, const KeyRequest &request);
+    Answer perform(uint32_t uid, User &user, const KeyRequest &request, const Secret &wrappingKey, Secret &key);
+    bool isLost(uint32_t uid, const User &user, const store::Key &key);
 
     Settings m_settings;
     Account &m_account;

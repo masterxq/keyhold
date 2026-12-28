@@ -87,7 +87,7 @@ void SecretReader::finish(bool good)
     m_notifier = nullptr;
     const Done done = std::exchange(m_done, nullptr);
     deleteLater();
-    if (good && m_size > 0 && m_size <= MaxSecret) {
+    if (good && m_size <= MaxSecret) {
         m_buffer.shrink(m_size);
         done(std::move(m_buffer));
     } else {

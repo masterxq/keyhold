@@ -24,6 +24,24 @@ const auto LogindSession = u"org.freedesktop.login1.Session"_s;
 const auto Properties = u"org.freedesktop.DBus.Properties"_s;
 constexpr int MaxReason = 200;
 constexpr int MaxWaitingWallets = 16;
+constexpr int ProbeMs = 10000;
+
+UnlockSocket::Reply replyOf(const Answer &answer)
+{
+    switch (answer.result) {
+    case Result::Ok:
+        return {wire::Status::Ok, 0};
+    case Result::WrongPin:
+        return {wire::Status::WrongPin, 0};
+    case Result::LockedOut:
+        return {wire::Status::LockedOut, answer.seconds};
+    case Result::NotSetUp:
+    case Result::InvalidArgument:
+        return {wire::Status::Invalid, 0};
+    default:
+        return {wire::Status::Unavailable, 0};
+    }
+}
 
 bool validName(const QString &name)
 {
@@ -52,12 +70,19 @@ Service::Service(const Config &config, Worker &worker, QDBusConnection bus)
     new AgentsAdaptor(this);
     new WalletAdaptor(this);
     new SettingsAdaptor(this);
+    new LockScreenAdaptor(this);
     m_watcher.setConnection(m_bus);
     m_watcher.setWatchMode(QDBusServiceWatcher::WatchForUnregistration);
     connect(&m_watcher, &QDBusServiceWatcher::serviceUnregistered, this, &Service::gone);
     connect(&m_worker, &Worker::walletOpened, this, [this](uint uid) {
         answerWallets(uid);
         changed();
+    });
+    connect(&m_worker, &Worker::loginAnswered, this, [this](quint64 number, const Answer &answer) {
+        const Login login = m_logins.take(number);
+        if (login.reply)
+            login.reply(replyOf(answer));
+        loginAnswered(login.uid, answer);
     });
 }
 
@@ -73,6 +98,14 @@ bool Service::start()
         qCCritical(lcService) << "cannot take the name on the bus:" << m_bus.lastError().message();
         return false;
     }
+    m_worker.run(
+        this,
+        [](Vault &vault) {
+            vault.start();
+            return Answer{};
+        },
+        [](const Answer &) {
+        });
     return true;
 }
 
@@ -324,8 +357,8 @@ void Service::capabilities(const QDBusMessage &message)
                 reply(call, {QVariantMap{{u"version"_s, 1u},
                                          {u"pin"_s, name(status.capabilities.pin)},
                                          {u"finger"_s, name(status.capabilities.finger)},
-                                         {u"pin-set"_s, status.pinSet},
-                                         {u"recovery-set"_s, status.recoverySet}}});
+                                         {u"pin-set"_s, status.setUp},
+                                         {u"recovery-set"_s, status.setUp}}});
             });
     });
 }
@@ -469,11 +502,6 @@ void Service::askWallet(uint32_t uid, const QDBusMessage &call)
             } else {
                 watch(call.service());
                 m_wallets[uid].append(call);
-                if (password.answer.seconds) {
-                    QTimer::singleShot(int(password.answer.seconds) * 1000, this, [this, uid] {
-                        answerWallets(uid);
-                    });
-                }
             }
         });
 }
@@ -485,27 +513,119 @@ void Service::answerWallets(uint32_t uid)
         askWallet(uid, call);
 }
 
-// ---- unlock socket
+// ---- login
 
-UnlockSocket::Attempt Service::unlockAttempt()
+UnlockSocket::Handler Service::loginHandler()
 {
-    return [this](uint32_t uid, UnlockSocket::Pins pins, std::function<void(bool)> done) {
-        m_worker.run(
-            this,
-            [uid, pins = std::move(pins)](Vault &vault) {
-                return vault.unlock(uid, pins.pin, pins.before ? &*pins.before : nullptr);
-            },
-            [done = std::move(done)](const Answer &answer) {
-                done(answer.result == Result::WrongPin);
-            });
+    return [this](uint32_t uid, wire::Message request, std::function<void(UnlockSocket::Reply)> reply) {
+        Secret pin(request.get(wire::Tag::Pin));
+        if (request.is(wire::Type::Login)) {
+            m_logins.insert(m_worker.login(uid, std::move(pin)), {uid, std::move(reply)});
+        } else if (request.is(wire::Type::ChangePin)) {
+            m_worker.run(
+                this,
+                [uid, old = Secret(request.get(wire::Tag::OldPin)), pin = std::move(pin)](Vault &vault) {
+                    return vault.changePin(uid, old, pin);
+                },
+                [this, uid, reply = std::move(reply)](const Answer &answer) {
+                    if (answer.result == Result::LockedOut)
+                        loginAnswered(uid, answer);
+                    reply(replyOf(answer));
+                });
+        } else {
+            reply({wire::Status::Ok, 0});
+            m_worker.run(
+                this,
+                [uid, pin = std::move(pin)](Vault &vault) {
+                    vault.prepareSetup(uid, pin);
+                    return Answer{};
+                },
+                [this](const Answer &) {
+                    changed();
+                });
+        }
     };
 }
 
 UnlockSocket::IsLockScreen Service::lockScreenCheck() const
 {
-    return [patterns = m_config.unlockers](const Peer &peer, int) {
+    return [patterns = m_config.unlockers](const Peer &peer) {
         const Fd process(int(syscall(SYS_pidfd_open, peer.pid, 0)));
         return process && identity::matches(identity::executableOf(peer.pid, process.get()), patterns);
     };
+}
+
+void Service::loginAnswered(uint32_t uid, const Answer &answer)
+{
+    if (answer.result == Result::NotSetUp)
+        return;
+    setLockScreen(uid, answer.result == Result::Unavailable, answer.result == Result::LockedOut ? answer.seconds : 0);
+    // a code opens as well, and says nothing about the backend
+    if (answer.ok())
+        updateCodeNeeded(uid, false);
+    changed();
+}
+
+void Service::updateCodeNeeded(uint32_t uid, bool probe)
+{
+    m_worker.run(
+        this,
+        [uid, probe](Vault &vault) {
+            if (probe)
+                vault.probe(uid);
+            return vault.codeNeeded(uid);
+        },
+        [this, uid](bool needed) {
+            LockScreen &screen = m_lockScreens[uid];
+            const bool was = screen.codeNeeded;
+            setLockScreen(uid, needed, uint32_t((screen.lockedOut.remainingTime() + 999) / 1000));
+            if (was != needed)
+                changed();
+        });
+}
+
+void Service::setLockScreen(uint32_t uid, bool codeNeeded, uint32_t seconds)
+{
+    const bool isNew = !m_lockScreens.contains(uid);
+    LockScreen &screen = m_lockScreens[uid];
+    if (isNew) {
+        screen.lockoutEnd.setSingleShot(true);
+        screen.probe.setSingleShot(true);
+        connect(&screen.lockoutEnd, &QTimer::timeout, this, [this] {
+            signal(ServiceName + u".LockScreen"_s, u"StateChanged"_s);
+        });
+        connect(&screen.probe, &QTimer::timeout, this, [this, uid] {
+            updateCodeNeeded(uid, true);
+        });
+    }
+    const bool different = screen.codeNeeded != codeNeeded || seconds || !screen.lockedOut.hasExpired();
+    screen.codeNeeded = codeNeeded;
+    const qint64 ms = qint64(std::min<uint32_t>(seconds, 7 * 86400)) * 1000;
+    screen.lockedOut.setRemainingTime(ms);
+    if (seconds)
+        screen.lockoutEnd.start(int(ms));
+    else
+        screen.lockoutEnd.stop();
+    if (codeNeeded)
+        screen.probe.start(ProbeMs);
+    else
+        screen.probe.stop();
+    if (different)
+        signal(ServiceName + u".LockScreen"_s, u"StateChanged"_s);
+}
+
+void Service::lockScreenState(const QDBusMessage &message)
+{
+    identify(message, [this](const Caller &caller, const QDBusMessage &call) {
+        const auto it = m_lockScreens.find(caller.uid);
+        const bool known = it != m_lockScreens.end();
+        const qint64 left = known ? it->second.lockedOut.remainingTime() : 0;
+        reply(call, {QVariantMap{{u"locked-out"_s, uint((left + 999) / 1000)}, {u"code-needed"_s, known && it->second.codeNeeded}}});
+    });
+}
+
+bool Service::maySetUp(const Caller &caller) const
+{
+    return identity::matches(caller.executable, m_config.setups);
 }
 }

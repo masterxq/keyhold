@@ -8,6 +8,7 @@
 #include <QDBusConnection>
 #include <QDBusServiceWatcher>
 #include <QDBusUnixFileDescriptor>
+#include <QDeadlineTimer>
 #include <QHash>
 #include <QSet>
 
@@ -29,7 +30,7 @@ public:
     Service(const Config &config, Worker &worker, QDBusConnection bus);
     /// False: the name is taken or there is no bus.
     bool start();
-    UnlockSocket::Attempt unlockAttempt();
+    UnlockSocket::Handler loginHandler();
     UnlockSocket::IsLockScreen lockScreenCheck() const;
 
     using WithCaller = std::function<void(const Caller &caller, const QDBusMessage &call)>;
@@ -58,6 +59,11 @@ public:
     // wallet
     void walletPassword(const QDBusMessage &call);
 
+    // lock screen
+    void lockScreenState(const QDBusMessage &call);
+
+    /// One of the programs in Setups=.
+    bool maySetUp(const Caller &caller) const;
     Worker &worker() { return m_worker; }
     void changed();
 
@@ -72,6 +78,10 @@ private:
     void answerWallets(uint32_t uid);
     void askWallet(uint32_t uid, const QDBusMessage &call);
     void locked(uint32_t uid);
+    void loginAnswered(uint32_t uid, const Answer &answer);
+    /// Brings what the lock screen shows in line with the vault, and looks again as long as the code is needed.
+    void updateCodeNeeded(uint32_t uid, bool probe);
+    void setLockScreen(uint32_t uid, bool codeNeeded, uint32_t seconds);
     void signal(const QString &interface, const QString &name);
     void watch(const QString &name);
 
@@ -88,6 +98,18 @@ private:
     QHash<uint32_t, Active> m_prompts; ///< one per user
     QHash<uint32_t, Prompt::Agent> m_agents;
     QSet<uint32_t> m_locked; ///< users whose screen is locked
+    struct LockScreen {
+        bool codeNeeded = false;
+        QDeadlineTimer lockedOut{0};
+        QTimer lockoutEnd;
+        QTimer probe;
+    };
+    std::map<uint32_t, LockScreen> m_lockScreens;
+    struct Login {
+        uint32_t uid;
+        std::function<void(UnlockSocket::Reply)> reply;
+    };
+    QHash<quint64, Login> m_logins;
     QHash<uint32_t, QList<QDBusMessage>> m_wallets; ///< calls that wait for the first unlock
 };
 }

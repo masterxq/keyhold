@@ -9,16 +9,17 @@ namespace keyhold
 /// Key=Value lines, # starts a comment. Lists are separated by spaces and replace the default; they may contain
 /// wildcards that do not match a slash.
 struct Config {
-    std::string backend = "software";
+    std::string backend = "software"; ///< for new set-ups; a store stays with the one it was made with
     std::string backendDirectory = "/run/keyhold/backend"; ///< <name>.sock
     std::string stateDirectory = "/var/lib/keyhold";
     std::string unlockSocket = "/run/keyhold/unlock.sock";
     std::string accountSocket = "/run/keyhold/account.sock";
     std::vector<std::string> agents = {"/usr/bin/plasmashell"};
     std::vector<std::string> wallets = {"/usr/bin/ksecretd"};
+    std::vector<std::string> setups = {"/usr/bin/systemsettings", "/usr/bin/plasmashell"};
     std::vector<std::string> unlockers = {"/usr/lib/*/libexec/kscreenlocker_greet", "/usr/libexec/kscreenlocker_greet"};
 
-    /// The package's file, then the administrator's.
+    /// The file of the package, the snippets of the device (conf.d), then the file of the administrator.
     static Config load();
     /// False: there is no such file.
     bool read(const std::string &path);

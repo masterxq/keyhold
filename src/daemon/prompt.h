@@ -69,6 +69,7 @@ private:
     Done m_done;
     QString m_id;
     Agent m_agent;
+    bool m_code = false; ///< for the recovery code
     bool m_shown = false;
     bool m_checking = false; ///< an approval is on its way, a second one has to wait
     std::shared_ptr<Secret> m_fingerKey; ///< a finger that matched meanwhile

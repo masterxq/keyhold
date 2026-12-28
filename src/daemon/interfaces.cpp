@@ -118,15 +118,26 @@ QDBusUnixFileDescriptor WalletAdaptor::GetPassword(const QDBusMessage &call)
 
 // ---- settings
 
+// ---- settings
+
+namespace
+{
+struct Setter {
+    uint32_t uid;
+    bool trusted; ///< one of the programs in Setups=
+};
+}
+
 template<typename Job, typename Then>
 void SettingsAdaptor::work(const QDBusMessage &message, const QList<QDBusUnixFileDescriptor> &from, Job job, Then then)
 {
     m_service->identify(message, [service = m_service, from, job, then](const Caller &caller, const QDBusMessage &call) {
-        const auto go = [service, uid = caller.uid, call, job, then](std::vector<Secret> secrets) {
+        const Setter who{caller.uid, service->maySetUp(caller)};
+        const auto go = [service, who, call, job, then](std::vector<Secret> secrets) {
             service->worker().run(
                 service,
-                [uid, job, secrets = std::move(secrets)](Vault &vault) {
-                    return job(vault, uid, secrets);
+                [who, job, secrets = std::move(secrets)](Vault &vault) {
+                    return job(vault, who, secrets);
                 },
                 [service, call, then](auto result) {
                     if (result.answer.ok())
@@ -156,6 +167,11 @@ struct WithRestored {
     Answer answer;
     Vault::Restored restored;
 };
+
+QVariantMap describe(const Vault::Restored &restored)
+{
+    return {{u"wallet"_s, restored.wallet}, {u"restored"_s, restored.keys}, {u"not-restored"_s, restored.missing}};
+}
 }
 
 QVariantMap SettingsAdaptor::GetStatus(const QDBusMessage &message)
@@ -170,11 +186,14 @@ QVariantMap SettingsAdaptor::GetStatus(const QDBusMessage &message)
                 QList<LostKey> lost;
                 for (const auto &[app, name] : status.lostKeys)
                     lost.append({QString::fromStdString(app), QString::fromStdString(name)});
-                service->reply(call, {QVariantMap{{u"pin-set"_s, status.pinSet},
+                service->reply(call, {QVariantMap{{u"set-up"_s, status.setUp},
+                                                  {u"prepared"_s, status.prepared},
                                                   {u"unlocked"_s, status.unlocked},
-                                                  {u"recovery-set"_s, status.recoverySet},
+                                                  {u"code-known"_s, status.codeKnown},
                                                   {u"recovery-created"_s, qlonglong(status.recoveryCreated)},
                                                   {u"problem"_s, status.lost ? u"lost"_s : status.silent ? u"hardware"_s : QString()},
+                                                  {u"new-pin"_s, status.newPin},
+                                                  {u"default-backend"_s, QString::fromStdString(status.defaultBackend)},
                                                   {u"lost-keys"_s, QVariant::fromValue(lost)},
                                                   {u"backend"_s, QString::fromStdString(status.backend)}}});
             });
@@ -187,8 +206,8 @@ void SettingsAdaptor::ChangePin(const QDBusUnixFileDescriptor &old_pin, const QD
 {
     work(
         message, {old_pin, new_pin},
-        [](Vault &vault, uint32_t uid, const std::vector<Secret> &secrets) {
-            return Plain{vault.changePin(uid, secrets[0], secrets[1])};
+        [](Vault &vault, Setter who, const std::vector<Secret> &secrets) {
+            return Plain{vault.changePin(who.uid, secrets[0], secrets[1])};
         },
         [service = m_service](const Plain &, const QDBusMessage &call) {
             service->reply(call);
@@ -199,9 +218,9 @@ QDBusUnixFileDescriptor SettingsAdaptor::BeginRecovery(const QDBusUnixFileDescri
 {
     work(
         message, {pin},
-        [](Vault &vault, uint32_t uid, const std::vector<Secret> &secrets) {
+        [](Vault &vault, Setter who, const std::vector<Secret> &secrets) {
             WithSecret result{{}, std::make_shared<Secret>()};
-            result.answer = vault.beginRecovery(uid, secrets[0], *result.secret);
+            result.answer = vault.beginRecovery(who.uid, secrets[0], *result.secret);
             return result;
         },
         [service = m_service](const WithSecret &result, const QDBusMessage &call) {
@@ -210,12 +229,28 @@ QDBusUnixFileDescriptor SettingsAdaptor::BeginRecovery(const QDBusUnixFileDescri
     return {};
 }
 
-void SettingsAdaptor::ConfirmRecovery(uint group, const QDBusUnixFileDescriptor &text, const QDBusMessage &message)
+QDBusUnixFileDescriptor SettingsAdaptor::BeginPreparedSetup(const QDBusMessage &message)
 {
     work(
-        message, {text},
-        [group](Vault &vault, uint32_t uid, const std::vector<Secret> &secrets) {
-            return Plain{vault.confirmRecovery(uid, group, secrets[0])};
+        message, {},
+        [](Vault &vault, Setter who, const std::vector<Secret> &) {
+            WithSecret result{{Result::Denied}, std::make_shared<Secret>()};
+            if (who.trusted)
+                result.answer = vault.beginPreparedSetup(who.uid, *result.secret);
+            return result;
+        },
+        [service = m_service](const WithSecret &result, const QDBusMessage &call) {
+            service->replySecret(call, *result.secret);
+        });
+    return {};
+}
+
+void SettingsAdaptor::ConfirmRecovery(const QDBusMessage &message)
+{
+    work(
+        message, {},
+        [](Vault &vault, Setter who, const std::vector<Secret> &) {
+            return Plain{vault.confirmRecovery(who.uid)};
         },
         [service = m_service](const Plain &, const QDBusMessage &call) {
             service->reply(call);
@@ -226,8 +261,8 @@ void SettingsAdaptor::CancelRecovery(const QDBusMessage &message)
 {
     work(
         message, {},
-        [](Vault &vault, uint32_t uid, const std::vector<Secret> &) {
-            vault.cancelRecovery(uid);
+        [](Vault &vault, Setter who, const std::vector<Secret> &) {
+            vault.cancelRecovery(who.uid);
             return Plain{};
         },
         [service = m_service](const Plain &, const QDBusMessage &call) {
@@ -249,15 +284,31 @@ QVariantMap SettingsAdaptor::Restore(const QDBusUnixFileDescriptor &code, const 
 {
     work(
         message, {code, pin},
-        [](Vault &vault, uint32_t uid, const std::vector<Secret> &secrets) {
-            WithRestored result;
-            result.answer = vault.restore(uid, secrets[0], secrets[1], result.restored);
+        [](Vault &vault, Setter who, const std::vector<Secret> &secrets) {
+            WithRestored result{{Result::Denied}, {}};
+            if (who.trusted || !secrets[0].empty())
+                result.answer = vault.restore(who.uid, secrets[0], secrets[1], result.restored);
             return result;
         },
         [service = m_service](const WithRestored &result, const QDBusMessage &call) {
-            service->reply(call, {QVariantMap{{u"wallet"_s, result.restored.wallet},
-                                              {u"restored"_s, result.restored.keys},
-                                              {u"not-restored"_s, result.restored.missing}}});
+            service->reply(call, {describe(result.restored)});
+        });
+    return {};
+}
+
+QVariantMap SettingsAdaptor::SwitchBackend(uint user, const QDBusUnixFileDescriptor &text, const QDBusUnixFileDescriptor &pin,
+                                           const QDBusMessage &message)
+{
+    work(
+        message, {text, pin},
+        [user](Vault &vault, Setter who, const std::vector<Secret> &secrets) {
+            WithRestored result{{Result::Denied}, {}};
+            if (who.uid == 0)
+                result.answer = vault.switchBackend(user, secrets[0], secrets[1], result.restored);
+            return result;
+        },
+        [service = m_service](const WithRestored &result, const QDBusMessage &call) {
+            service->reply(call, {describe(result.restored)});
         });
     return {};
 }
@@ -266,11 +317,19 @@ void SettingsAdaptor::StartOver(const QDBusUnixFileDescriptor &pin, const QDBusM
 {
     work(
         message, {pin},
-        [](Vault &vault, uint32_t uid, const std::vector<Secret> &secrets) {
-            return Plain{vault.startOver(uid, secrets[0])};
+        [](Vault &vault, Setter who, const std::vector<Secret> &secrets) {
+            return Plain{vault.startOver(who.uid, secrets[0])};
         },
         [service = m_service](const Plain &, const QDBusMessage &call) {
             service->reply(call);
         });
+}
+
+// ---- lock screen
+
+QVariantMap LockScreenAdaptor::GetState(const QDBusMessage &call)
+{
+    m_service->lockScreenState(call);
+    return {};
 }
 }

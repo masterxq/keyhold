@@ -2,7 +2,9 @@
 #include "config.h"
 
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
+#include <map>
 #include <sstream>
 
 namespace keyhold
@@ -11,6 +13,17 @@ Config Config::load()
 {
     Config config;
     config.read("/usr/lib/keyhold/keyhold.conf");
+    // by name, whatever the directory; a file in /etc takes the place of the one with the same name
+    std::map<std::string, std::string> snippets;
+    for (const std::string directory : {"/usr/lib/keyhold/conf.d", "/etc/keyhold/conf.d"}) {
+        std::error_code error;
+        for (const auto &entry : std::filesystem::directory_iterator(directory, error)) {
+            if (entry.path().extension() == ".conf")
+                snippets[entry.path().filename()] = entry.path();
+        }
+    }
+    for (const auto &[name, path] : snippets)
+        config.read(path);
     config.read("/etc/keyhold/keyhold.conf");
     return config;
 }
@@ -50,6 +63,8 @@ bool Config::read(const std::string &path)
             agents = list(value);
         else if (key == "Wallets")
             wallets = list(value);
+        else if (key == "Setups")
+            setups = list(value);
         else if (key == "Unlockers")
             unlockers = list(value);
         else

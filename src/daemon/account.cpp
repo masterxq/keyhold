@@ -35,17 +35,17 @@ AccountState AccountHelper::state(uint32_t uid)
     return !has ? AccountState::Unknown : *has ? AccountState::HasPassword : AccountState::NoPassword;
 }
 
-Status AccountHelper::check(uint32_t uid, const Secret &pin)
+Status AccountHelper::check(uint32_t uid, const Secret &password)
 {
     Message request(Type::AccountCheck);
-    request.add(Tag::User, uid).add(Tag::Pin, pin);
+    request.add(Tag::User, uid).add(Tag::Pin, password);
     return ask(m_path, request);
 }
 
-Status AccountHelper::change(uint32_t uid, const Secret &old, const Secret &pin)
+Status AccountHelper::setLogin(uint32_t uid, const std::string &hash)
 {
-    Message request(Type::AccountChange);
-    request.add(Tag::User, uid).add(Tag::OldPin, old).add(Tag::Pin, pin);
+    Message request(Type::AccountLogin);
+    request.add(Tag::User, uid).add(Tag::Hash, view(hash));
     return ask(m_path, request);
 }
 }

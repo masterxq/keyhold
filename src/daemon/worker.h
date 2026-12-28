@@ -44,11 +44,16 @@ public:
     /// What an earlier instance left with systemd under this name.
     void restoreSession(uint32_t uid, const std::string &name, Secret session);
 
+    /// Vault::login(); the answer comes with the signal of this number.
+    quint64 login(uint32_t uid, Secret text);
+
     /// The password of an open wallet, without a turn in the queue: a slow backend must not hold up the wallet.
     std::optional<Secret> openWallet(uint32_t uid) const;
 
 Q_SIGNALS:
     void walletOpened(uint uid);
+    /// The answer to a login, while the rest of it may still go on.
+    void loginAnswered(quint64 number, keyhold::Answer answer);
 
 private:
     void post(std::function<void()> work);
@@ -86,6 +91,7 @@ private:
     std::map<uint32_t, Kept> m_kept;
     std::set<uint32_t> m_users;
     unsigned m_serial = 0;
+    quint64 m_logins = 0;
     mutable std::mutex m_walletLock;
     std::map<uint32_t, Secret> m_wallets;
     void copyWallet(uint32_t uid);

@@ -1,0 +1,15 @@
+{
+    "KPackageStructure": "KPackage/GenericQML",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "masterxq"
+            }
+        ],
+        "Description": "PIN and recovery code in the initial setup of Plasma Mobile",
+        "Id": "io.github.masterxq.keyhold.initialstart",
+        "License": "GPL-3.0+",
+        "Name": "PIN",
+        "Website": "https://github.com/masterxq/keyhold"
+    }
+}

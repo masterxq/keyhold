@@ -106,6 +106,37 @@ if(BUILD_TESTING)
              $<TARGET_FILE:keyhold-simulator>)
 endif()
 
+# what a shell, a lock screen and settings need, as QML module: nothing in them depends on keyhold when it is built
+option(QML_MODULE "The QML module io.github.masterxq.keyhold" ON)
+if(QML_MODULE)
+    find_package(Qt6 6.8 REQUIRED COMPONENTS Quick)
+    qt_policy(SET QTP0001 NEW)
+    qt_policy(SET QTP0004 NEW)
+    set_source_files_properties(src/qml/Texts.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+    set(QML_FILES Shell Texts PromptWindow PromptCard PromptKeypad PageWindow CodeView CodeField LockScreen PinField NewPinForm Buttons SecurityView SecurityPage)
+    foreach(file ${QML_FILES})
+        list(APPEND QML_PATHS src/qml/${file}.qml)
+        set_source_files_properties(src/qml/${file}.qml PROPERTIES QT_RESOURCE_ALIAS ${file}.qml)
+    endforeach()
+    qt_add_qml_module(keyholdqml URI io.github.masterxq.keyhold VERSION 1.0 PLUGIN_TARGET keyholdqml
+                      OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/qml/io/github/masterxq/keyhold
+                      SOURCES src/qml/agent.cpp src/qml/agent.h src/qml/settings.cpp src/qml/settings.h src/qml/lockstate.cpp
+                      src/qml/lockstate.h src/qml/service.cpp src/qml/service.h
+                      QML_FILES ${QML_PATHS})
+    target_include_directories(keyholdqml PRIVATE src/qml)
+    target_link_libraries(keyholdqml PRIVATE Qt6::DBus Qt6::Quick)
+    set(QML_DIR ${QT6_INSTALL_QML}/io/github/masterxq/keyhold)
+    if(NOT IS_ABSOLUTE ${QML_DIR})
+        set(QML_DIR ${QT6_INSTALL_PREFIX}/${QML_DIR})
+    endif()
+    install(TARGETS keyholdqml DESTINATION ${QML_DIR})
+    install(FILES ${CMAKE_BINARY_DIR}/qml/io/github/masterxq/keyhold/qmldir
+                  ${CMAKE_BINARY_DIR}/qml/io/github/masterxq/keyhold/keyholdqml.qmltypes DESTINATION ${QML_DIR})
+    # a step of the initial setup of Plasma Mobile
+    install(DIRECTORY data/initialstart/ DESTINATION
+            ${CMAKE_INSTALL_DATADIR}/plasma/mobileinitialstart/io.github.masterxq.keyhold.initialstart)
+endif()
+
 find_program(MSGFMT msgfmt REQUIRED)
 foreach(language de)
     add_custom_command(OUTPUT ${language}.mo DEPENDS po/${language}.po

@@ -1,0 +1,10 @@
+etc
+usr/bin
+usr/lib/*/security
+usr/lib/keyhold
+usr/lib/systemd
+usr/lib/tmpfiles.d
+usr/libexec
+usr/share/dbus-1
+usr/share/locale
+usr/share/pam-configs

@@ -3,16 +3,30 @@ Section: utils
 Priority: optional
 Maintainer: masterxq <masterxq@users.noreply.github.com>
 Build-Depends: debhelper-compat (= 13), cmake, pkgconf, qt6-base-dev, libsodium-dev (>= 1.0.18), libpam0g-dev,
- libsystemd-dev, libcrypt-dev, gettext
+ libsystemd-dev, libcrypt-dev, gettext, qt6-declarative-dev
 Standards-Version: 4.7.0
 Rules-Requires-Root: no
 
 Package: keyhold
 Architecture: any
 Depends: ${shlibs:Depends}, ${misc:Depends}, libpam-modules, libpam-runtime (>= 1.1.3-2)
+Recommends: qml6-module-io-github-masterxq-keyhold (= ${binary:Version})
 Description: wallet password and application keys released by the PIN of the account
  Opens the KDE wallet with the first unlock after boot, and gives applications
  keys that are released only after a fresh fingerprint or PIN, protected by the
  hardware of the device where there is a backend for it. A recovery code on
  paper brings everything back after a failure or on another device, also
  without this service.
+
+Package: qml6-module-io-github-masterxq-keyhold
+Section: libs
+Architecture: any
+Multi-Arch: same
+Depends: ${shlibs:Depends}, ${misc:Depends}, keyhold (= ${binary:Version}), qml6-module-org-kde-kirigami,
+ qml6-module-org-kde-kirigamiaddons-formcard, qml6-module-org-kde-layershell,
+ qml6-module-org-kde-notifications, qml6-module-org-kde-taskmanager, qml6-module-qtquick-controls, qml6-module-qtquick-layouts
+Description: wallet password and application keys released by the PIN - user interface
+ What the Plasma shells, the lock screen and the settings show of keyhold: the
+ prompt for the key of an application, the page with the recovery code, a new
+ PIN, and a step in the initial setup of Plasma Mobile. They load it when it is
+ there and work without it.

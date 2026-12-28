@@ -2,10 +2,13 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: keyhold\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-28 05:41+0100\n"
 "Language: de\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
 #, c-format
 msgid "Too many wrong PINs. Try again in %u seconds, or enter the recovery code."
@@ -30,3 +33,264 @@ msgstr "Die PIN braucht mindestens %d Zeichen."
 
 msgid "The PIN cannot be changed right now."
 msgstr "Die PIN kann gerade nicht geändert werden."
+
+msgid "Recovery code"
+msgstr "Wiederherstellungscode"
+
+msgid "Write this code down."
+msgstr "Schreib diesen Code auf."
+
+msgid "If you forget the PIN, or the phone has a defect, only this code gets you back to your data."
+msgstr "Wenn du die PIN vergisst oder das Telefon einen Defekt hat, kommst du nur mit diesem Code wieder an deine Daten."
+
+msgid "Keep it apart from the phone. It is not shown again, and an earlier code is no longer valid."
+msgstr "Bewahre ihn getrennt vom Telefon auf. Er wird nicht noch einmal angezeigt, und ein früherer Code gilt nicht mehr."
+
+msgid "Forgot PIN?"
+msgstr "PIN vergessen?"
+
+msgid "Enter recovery code"
+msgstr "Wiederherstellungscode eingeben"
+
+msgid "You wrote it down when you set up the phone."
+msgstr "Du hast ihn bei der Einrichtung aufgeschrieben."
+
+msgid "The PIN cannot be checked right now."
+msgstr "Die PIN kann gerade nicht geprüft werden."
+
+msgid "Enter your recovery code."
+msgstr "Gib deinen Wiederherstellungscode ein."
+
+msgid "This is not the right recovery code."
+msgstr "Das ist nicht der richtige Wiederherstellungscode."
+
+msgid "The two new PINs are not the same."
+msgstr "Die beiden neuen PINs sind nicht gleich."
+
+msgid "Current PIN"
+msgstr "Aktuelle PIN"
+
+msgid "New PIN"
+msgstr "Neue PIN"
+
+msgid "Repeat new PIN"
+msgstr "Neue PIN wiederholen"
+
+msgid "New: Better Protection"
+msgstr "Neu: besserer Schutz"
+
+msgid "Set New PIN"
+msgstr "Neue PIN festlegen"
+
+msgid "From now on your PIN protects your passwords. Write this code down for it."
+msgstr "Deine Passwörter werden ab jetzt mit deiner PIN geschützt. Schreib dafür diesen Code auf."
+
+msgid "Done"
+msgstr "Fertig"
+
+msgid "You unlocked with the recovery code. Set a new PIN now."
+msgstr "Du hast mit dem Wiederherstellungscode entsperrt. Lege jetzt eine neue PIN fest."
+
+msgid "Save PIN"
+msgstr "PIN speichern"
+
+msgid "Later"
+msgstr "Später"
+
+msgid "Keep Old PIN"
+msgstr "Alte PIN behalten"
+
+msgid "The PIN cannot be checked right now. Enter your recovery code."
+msgstr "Die PIN kann gerade nicht geprüft werden. Gib deinen Wiederherstellungscode ein."
+
+msgid "Touch the fingerprint sensor"
+msgstr "Finger auf den Sensor legen"
+
+msgid "After a restart the PIN is needed once."
+msgstr "Nach einem Neustart ist einmal die PIN nötig."
+
+msgid "Your fingerprints have changed. Confirm once with the PIN."
+msgstr "Deine Fingerabdrücke wurden geändert. Bestätige einmal mit der PIN."
+
+msgid "The fingerprint sensor is not available. Enter the PIN."
+msgstr "Der Fingerabdrucksensor ist nicht verfügbar. Gib die PIN ein."
+
+msgid "Enter PIN"
+msgstr "PIN eingeben"
+
+msgid "Not recognized, try again"
+msgstr "Nicht erkannt, noch einmal"
+
+msgid "Wrong PIN"
+msgstr "Falsche PIN"
+
+msgid "The application wants to delete its key."
+msgstr "Die App möchte ihren Schlüssel löschen."
+
+msgid "Keyboard"
+msgstr "Tastatur"
+
+msgid "PIN"
+msgstr "PIN"
+
+msgid "Keypad"
+msgstr "Tastenfeld"
+
+msgid "Use PIN"
+msgstr "PIN verwenden"
+
+msgid "OK"
+msgstr "OK"
+
+msgid "Cancel"
+msgstr "Abbrechen"
+
+msgid "Delete"
+msgstr "Löschen"
+
+msgid "Unlock"
+msgstr "Entsperren"
+
+msgid "Change PIN"
+msgstr "PIN ändern"
+
+msgid "Restore"
+msgstr "Wiederherstellen"
+
+msgid "Remove Lost Keys"
+msgstr "Verlorene Schlüssel entfernen"
+
+msgid "Write Down This Code"
+msgstr "Schreib diesen Code auf"
+
+msgid "Set Up Protection"
+msgstr "Schutz einrichten"
+
+msgid "New Recovery Code"
+msgstr "Neuer Wiederherstellungscode"
+
+msgid "The PIN cannot be changed right now because the security chip does not answer. Try again later."
+msgstr "Die PIN kann gerade nicht geändert werden, weil der Sicherheitschip nicht antwortet. Versuche es später noch einmal."
+
+msgid "The recovery code brings back your passwords and the keys of your apps. Set a new PIN with it."
+msgstr "Der Wiederherstellungscode bringt deine Passwörter und die Schlüssel deiner Apps zurück. Lege dabei eine neue PIN fest."
+
+msgid "The apps can start again after this. What they had protected stays lost. Confirm with your PIN."
+msgstr "Die Apps können danach neu beginnen. Was sie geschützt hatten, bleibt verloren. Bestätige mit deiner PIN."
+
+msgid "Enter the PIN you unlock your phone with, twice. If you have none yet, choose one."
+msgstr "Gib zweimal die PIN ein, mit der du dein Telefon entsperrst. Wenn du noch keine hast, wähle eine."
+
+msgid "The old code is no longer valid after this. Confirm with your PIN."
+msgstr "Der alte Code gilt danach nicht mehr. Bestätige mit deiner PIN."
+
+msgid "Next"
+msgstr "Weiter"
+
+msgid "Create New Code"
+msgstr "Neuen Code erstellen"
+
+msgid "Your PIN no longer opens your passwords. The recovery code brings them back."
+msgstr "Deine PIN öffnet deine Passwörter nicht mehr. Der Wiederherstellungscode bringt sie zurück."
+
+msgid "Your PIN no longer opens your passwords and the protected data of these apps: %1. The recovery code brings them back."
+msgstr "Deine PIN öffnet deine Passwörter und die geschützten Daten dieser Apps nicht mehr: %1. Der Wiederherstellungscode bringt sie zurück."
+
+msgid "Restore…"
+msgstr "Wiederherstellen …"
+
+msgid "The keys of these apps are lost and cannot be restored: %1. The apps have to be set up again."
+msgstr "Die Schlüssel dieser Apps sind verloren und lassen sich nicht wiederherstellen: %1. Die Apps müssen neu eingerichtet werden."
+
+msgid "Remove Lost Keys…"
+msgstr "Verlorene Schlüssel entfernen …"
+
+msgid "The security chip does not answer. Until it does, the recovery code unlocks your phone."
+msgstr "Der Sicherheitschip antwortet nicht. Bis er wieder geht, entsperrt der Wiederherstellungscode dein Telefon."
+
+msgid "Your PIN protects your passwords, and you get a recovery code."
+msgstr "Deine PIN schützt deine Passwörter, und du bekommst einen Wiederherstellungscode."
+
+msgid "Fingerprints"
+msgstr "Fingerabdrücke"
+
+msgid "None set up"
+msgstr "Keine eingerichtet"
+
+msgid "%1 set up"
+msgid_plural "%1 set up"
+msgstr[0] "%1 eingerichtet"
+msgstr[1] "%1 eingerichtet"
+
+msgid "Recovery Code"
+msgstr "Wiederherstellungscode"
+
+msgid "Created on %1"
+msgstr "Erstellt am %1"
+
+msgid "The recovery code gets you back in when you forget the PIN or the phone has a defect."
+msgstr "Mit dem Wiederherstellungscode kommst du wieder an deine Daten, wenn du die PIN vergisst oder das Telefon einen Defekt hat."
+
+msgid "Unlock Once More"
+msgstr "Noch einmal entsperren"
+
+msgid "Set Up Apps Again"
+msgstr "Apps neu einrichten"
+
+msgid "Lock the phone and unlock it with the PIN, so that all apps get their passwords."
+msgstr "Sperre das Telefon und entsperre es mit der PIN, damit alle Apps ihre Passwörter bekommen."
+
+msgid "The keys of these apps could not be restored: %1."
+msgstr "Die Schlüssel dieser Apps ließen sich nicht wiederherstellen: %1."
+
+msgid "Too many attempts. Try again in %1."
+msgstr "Zu viele Versuche. Versuche es in %1 noch einmal."
+
+msgid "There is a typing mistake in the recovery code."
+msgstr "Im Wiederherstellungscode ist ein Tippfehler."
+
+msgid "The PIN needs at least 4 characters."
+msgstr "Die PIN braucht mindestens 4 Zeichen."
+
+msgid "This does not work right now because the security chip does not answer. Try again later."
+msgstr "Das geht gerade nicht, weil der Sicherheitschip nicht antwortet. Versuche es später noch einmal."
+
+msgid "There is no recovery code yet."
+msgstr "Es gibt noch keinen Wiederherstellungscode."
+
+msgid "That did not work. Try again later."
+msgstr "Das hat nicht geklappt. Versuche es später noch einmal."
+
+msgid "%1 second"
+msgid_plural "%1 seconds"
+msgstr[0] "%1 Sekunde"
+msgstr[1] "%1 Sekunden"
+
+msgid "%1 minute"
+msgid_plural "%1 minutes"
+msgstr[0] "%1 Minute"
+msgstr[1] "%1 Minuten"
+
+msgid "Too many attempts. %1 left."
+msgstr "Zu viele Versuche. Noch %1."
+
+msgid "Set PIN"
+msgstr "PIN festlegen"
+
+msgid "Repeat PIN"
+msgstr "PIN wiederholen"
+
+msgid "This is not the same PIN."
+msgstr "Das ist nicht dieselbe PIN."
+
+msgid "This phone has a PIN already. Enter that one."
+msgstr "Dieses Telefon hat schon eine PIN. Gib diese ein."
+
+msgid "The PIN unlocks your phone. It also protects your saved passwords."
+msgstr "Mit der PIN entsperrst du dein Telefon. Sie schützt auch deine gespeicherten Passwörter."
+
+msgid "Enter the same PIN once more."
+msgstr "Gib dieselbe PIN noch einmal ein."
+
+msgid "The PIN is set, and the recovery code is written down."
+msgstr "Die PIN ist festgelegt und der Wiederherstellungscode aufgeschrieben."

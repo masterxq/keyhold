@@ -21,7 +21,9 @@ Item {
 
     Agent {
         id: promptAgent
+        // not only a binding: the process id of a new window may come after the window
         activePid: tasks.pidOf(tasks.activeTask)
+        onLooking: activePid = Qt.binding(() => tasks.pidOf(tasks.activeTask))
     }
 
     // ---- which application is in front

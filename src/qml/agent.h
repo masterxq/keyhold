@@ -43,6 +43,8 @@ public Q_SLOTS:
 
 Q_SIGNALS:
     void activePidChanged();
+    /// A request waits for its window: tell activePid as it is now
+    void looking();
     void activeChanged();
     void detailsChanged();
     /// waiting, checking, finger-not-recognised, finger-unavailable, pin-wrong or locked-out
@@ -50,10 +52,12 @@ Q_SIGNALS:
 
 private:
     void enlist();
+    void look(bool last);
     void decide(bool last);
 
     QDBusServiceWatcher m_watcher;
     QTimer m_patience;
+    int m_patienceLeft = 0;
     QDBusMessage m_waiting;
     QString m_prompt;
     QVariantMap m_details;

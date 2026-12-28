@@ -18,11 +18,11 @@ Agent::Agent(QObject *parent)
     : QObject(parent)
     , m_watcher(service::Name, QDBusConnection::systemBus(), QDBusServiceWatcher::WatchForOwnerChange)
 {
-    // Window and request of an application that was just opened reach us on two ways
-    m_patience.setSingleShot(true);
-    m_patience.setInterval(1500);
+    // Window and request of an application that was just opened reach us on two ways,
+    // so wait for it. In several steps: when the shell is busy, what the compositor sent meanwhile is read between them
+    m_patience.setInterval(300);
     connect(&m_patience, &QTimer::timeout, this, [this] {
-        decide(true);
+        look(--m_patienceLeft <= 0);
     });
     connect(&m_watcher, &QDBusServiceWatcher::serviceUnregistered, this, [this] {
         End(m_prompt, u"failed"_s);
@@ -71,9 +71,17 @@ bool Agent::Begin(const QString &prompt, const QVariantMap &details)
     m_details = details;
     m_waiting = message();
     setDelayedReply(true);
+    m_patienceLeft = 5;
     m_patience.start();
-    decide(false);
+    look(false);
     return false; // not sent
+}
+
+void Agent::look(bool last)
+{
+    Q_EMIT looking();
+    if (m_patience.isActive())
+        decide(last);
 }
 
 void Agent::decide(bool last)

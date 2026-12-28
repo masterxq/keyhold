@@ -51,10 +51,16 @@ FocusScope {
     }
 
     function takeFocus(): void {
-        (textField.visible ? textField : root).forceActiveFocus();
         if (textField.visible) {
-            Qt.inputMethod.show(); // also when the last thing used was not the touchscreen
+            keyboard.openFor(textField); // the window may not be active yet
+        } else {
+            keyboard.stop();
+            root.forceActiveFocus();
         }
+    }
+
+    KeyboardOpener {
+        id: keyboard
     }
 
     onModeChanged: {

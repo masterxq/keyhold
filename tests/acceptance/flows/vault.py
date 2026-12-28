@@ -6,7 +6,7 @@ import time
 
 from case import case, error, expect, ok, wait_until
 from phone import PIN, USER
-from setup import CHIP, CRASH_FILE, STORE
+from setup import CHIP, CRASH_FILE, STORE, STANDIN
 
 REASON = "Open the vault with your money"
 CREATE = "acceptance-bank create vault '%s'" % REASON
@@ -308,6 +308,9 @@ def app_asks_code(bench):
     for _ in range(2):
         job = p.start(GET)
         p.field(p.words("recovery"), 5)
+        if "ui" not in STANDIN:
+            wait_until(p.keyboard_shown, 3, 0.2, "the keyboard for the code comes by itself")
+        time.sleep(0.5)
         p.screenshot("ASK-6")
         expect(p.prompt_says(p.words("recovery")) and p.prompt_says("Acceptance Bank"), "the prompt asks for the code, for this application")
         expect(job.running, "nothing is handed out without approval")

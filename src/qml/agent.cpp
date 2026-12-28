@@ -3,6 +3,7 @@
 #include "service.h"
 
 #include <QDBusObjectPath>
+#include <QDBusPendingCall>
 
 using namespace Qt::StringLiterals;
 using namespace keyhold;
@@ -41,7 +42,7 @@ Agent::~Agent()
 
 void Agent::enlist()
 {
-    QDBusConnection::systemBus().send(service::call(Interface, u"RegisterAgent"_s, {QVariant::fromValue(QDBusObjectPath(Object))}));
+    QDBusConnection::systemBus().asyncCall(service::call(Interface, u"RegisterAgent"_s, {QVariant::fromValue(QDBusObjectPath(Object))}));
 }
 
 void Agent::setActivePid(int pid)
@@ -117,13 +118,13 @@ void Agent::End(const QString &prompt, const QString &)
 void Agent::submit(const QString &text)
 {
     if (m_active)
-        QDBusConnection::systemBus().send(service::call(Interface, u"SubmitPin"_s, {m_prompt, QVariant::fromValue(service::give(text))}));
+        QDBusConnection::systemBus().asyncCall(service::call(Interface, u"SubmitPin"_s, {m_prompt, QVariant::fromValue(service::give(text))}));
 }
 
 void Agent::cancel()
 {
     if (!m_active)
         return;
-    QDBusConnection::systemBus().send(service::call(Interface, u"CancelPrompt"_s, {m_prompt}));
+    QDBusConnection::systemBus().asyncCall(service::call(Interface, u"CancelPrompt"_s, {m_prompt}));
     End(m_prompt, u"cancelled"_s); // at once, whatever the service is busy with
 }

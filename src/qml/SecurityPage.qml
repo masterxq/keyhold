@@ -10,9 +10,9 @@ ColumnLayout {
     property string page
     property string code
 
-    readonly property bool first: settings.ready && !settings.status["set-up"]
+    readonly property bool first: client.ready && !client.status["set-up"]
     // unlocked with the code a moment ago
-    readonly property bool codeKnown: !!settings.status["code-known"]
+    readonly property bool codeKnown: !!client.status["code-known"]
     readonly property string title: {
         switch (page) {
         case "change-pin":
@@ -44,7 +44,7 @@ ColumnLayout {
         };
         switch (page) {
         case "change-pin":
-            return settings.changePin(form.old, form.pin, result => {
+            return client.changePin(form.old, form.pin, result => {
                 if (result.error === "Unavailable") {
                     form.error = i18nd("keyhold", "The PIN cannot be changed right now because the security chip does not answer. Try again later.");
                 } else {
@@ -52,17 +52,17 @@ ColumnLayout {
                 }
             });
         case "restore":
-            return settings.restore(form.askCode ? form.code : "", form.pin, then);
+            return client.restore(form.askCode ? form.code : "", form.pin, then);
         case "start-over":
-            return settings.startOver(form.old, then);
+            return client.startOver(form.old, then);
         }
-        settings.beginRecovery(first ? form.pin : form.old, then);
+        client.beginRecovery(first ? form.pin : form.old, then);
     }
 
     spacing: Kirigami.Units.gridUnit
 
     Settings {
-        id: settings
+        id: client
         onStatusChanged: {
             if (root.page === "new-code" && status["prepared"] && root.code === "" && !busy) {
                 beginPreparedSetup(result => {
@@ -73,14 +73,14 @@ ColumnLayout {
             }
         }
     }
-    Component.onDestruction: if (code !== "") settings.cancelRecovery()
+    Component.onDestruction: if (code !== "") client.cancelRecovery()
 
     NewPinForm {
         id: form
         Layout.topMargin: Kirigami.Units.gridUnit
         Layout.fillWidth: true
         visible: root.code === ""
-        settings: settings
+        settings: client
         askCode: root.page === "restore" && !root.codeKnown
         askOld: root.page === "change-pin" || root.page === "start-over" || root.page === "new-code" && !root.first
         // nobody can tell whether an account that was never set up has a PIN; a new one is typed twice
@@ -111,7 +111,7 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.leftMargin: Kirigami.Units.gridUnit
         Layout.rightMargin: Kirigami.Units.gridUnit
-        mainEnabled: !settings.busy && (root.code !== "" || form.complete)
+        mainEnabled: !client.busy && (root.code !== "" || form.complete)
         mainText: root.code !== "" ? i18nd("keyhold", "Done")
             : root.page === "change-pin" ? i18nd("keyhold", "Change PIN")
             : root.page === "restore" ? i18nd("keyhold", "Restore")
@@ -124,7 +124,7 @@ ColumnLayout {
                 root.send();
                 return;
             }
-            settings.confirmRecovery(result => {
+            client.confirmRecovery(result => {
                 if (result.error !== "") {
                     form.error = Texts.error(result);
                 }

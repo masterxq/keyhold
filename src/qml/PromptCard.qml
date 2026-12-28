@@ -54,7 +54,10 @@ FocusScope {
         (textField.visible ? textField : root).forceActiveFocus();
     }
 
-    onModeChanged: takeFocus()
+    onModeChanged: {
+        error = "";
+        takeFocus();
+    }
 
     function add(character: string): void {
         if (!checking) {

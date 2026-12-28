@@ -15,7 +15,7 @@ Item {
     signal keyPressed()
 
     Agent {
-        id: agent
+        id: promptAgent
         activePid: tasks.pidOf(tasks.activeTask)
     }
 
@@ -33,10 +33,10 @@ Item {
         }
         // the prompt has the focus now, so the window of the application is not the active one
         function follow(): void {
-            if (!agent.active) {
+            if (!promptAgent.active) {
                 return;
             }
-            const owner = agent.details["pid"];
+            const owner = promptAgent.details["pid"];
             const other = pidOf(activeTask);
             let visible = false;
             for (let i = 0; i < count && !visible; i++) {
@@ -44,7 +44,7 @@ Item {
                 visible = pidOf(index) === owner && !data(index, TaskManager.AbstractTasksModel.IsMinimized);
             }
             if (!visible || other !== 0 && other !== owner) {
-                agent.cancel();
+                promptAgent.cancel();
             }
         }
         onActiveTaskChanged: Qt.callLater(follow)
@@ -54,18 +54,18 @@ Item {
 
     Loader {
         id: prompt
-        property bool wanted: agent.active
+        property bool wanted: promptAgent.active
         onWantedChanged: if (wanted) active = true
         active: false
         sourceComponent: PromptWindow {
-            agent: agent
+            agent: promptAgent
             onKeyPressed: root.keyPressed()
         }
     }
 
     // ---- the page that is due after unlocking
     Settings {
-        id: settings
+        id: keyholdSettings
         onStatusChanged: {
             // a new unlock with the code asks again; one with a finger does not
             if (!status["code-known"] || root.locked) {
@@ -81,9 +81,9 @@ Item {
             // nothing half typed or shown stays behind the lock screen
             window.active = false;
             again.active = false;
-            settings.cancelRecovery();
+            keyholdSettings.cancelRecovery();
         } else {
-            settings.refresh();
+            keyholdSettings.refresh();
         }
     }
     onInitialSetupChanged: later.restart()
@@ -95,12 +95,12 @@ Item {
     }
 
     function look(): void {
-        const status = settings.status;
-        if (locked || initialSetup || !settings.ready || window.active) {
+        const status = keyholdSettings.status;
+        if (locked || initialSetup || !keyholdSettings.ready || window.active) {
             return;
         }
         if (!status["set-up"] && status["prepared"]) {
-            settings.beginPreparedSetup(result => {
+            keyholdSettings.beginPreparedSetup(result => {
                 if (result.error === "" && !root.locked) {
                     window.show("code", result.value);
                 }
@@ -125,7 +125,7 @@ Item {
 
         active: false
         sourceComponent: PageWindow {
-            settings: settings
+            settings: keyholdSettings
             page: window.page
             code: window.code
             onLost: names => {
@@ -148,7 +148,7 @@ Item {
             restart();
         }
         onTriggered: {
-            if (!root.locked && settings.ready && settings.status["set-up"] && !settings.status["unlocked"]) {
+            if (!root.locked && keyholdSettings.ready && keyholdSettings.status["set-up"] && !keyholdSettings.status["unlocked"]) {
                 again.active = true;
             }
         }

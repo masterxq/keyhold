@@ -17,7 +17,7 @@ GridLayout {
     signal mainClicked()
     signal otherClicked()
 
-    readonly property bool narrow: mainText !== "" && otherText !== "" && main.implicitWidth + other.implicitWidth + columnSpacing > width
+    readonly property bool narrow: mainText !== "" && otherText !== "" && Math.max(main.implicitWidth, other.implicitWidth) * 2 + columnSpacing > width
 
     columns: narrow || otherText === "" || mainText === "" ? 1 : 2
     columnSpacing: Kirigami.Units.largeSpacing
@@ -28,7 +28,8 @@ GridLayout {
         bottomPadding: Kirigami.Units.largeSpacing
         leftPadding: Kirigami.Units.gridUnit
         rightPadding: Kirigami.Units.gridUnit
-        Layout.fillWidth: root.narrow || root.otherText === "" || root.mainText === ""
+        Layout.fillWidth: true
+        Layout.preferredWidth: 1 // both alike
     }
 
     FormButton {
@@ -49,7 +50,6 @@ GridLayout {
         highlighted: true
         Layout.row: 0
         Layout.column: root.columns - 1
-        Layout.alignment: Qt.AlignRight
         onClicked: root.mainClicked()
     }
 }

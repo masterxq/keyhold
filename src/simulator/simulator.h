@@ -31,8 +31,9 @@ public:
     tee::KmError finish(uint64_t operationHandle, View ciphertext, View authToken, Secret &plain) override;
     void abort(uint64_t operationHandle) override;
 
-    tee::GkAnswer enroll(uint32_t user, View oldHandle, View oldPassword, View password, Bytes &handle) override;
+    tee::GkAnswer enroll(uint32_t user, View password, Bytes &handle) override;
     tee::GkAnswer verify(uint32_t user, uint64_t challenge, View handle, View password, Bytes &authToken) override;
+    bool remove(uint32_t user) override;
     uint64_t secureUserId(View handle) override;
 
     bool present() override;
@@ -60,7 +61,6 @@ private:
 
     /// 0: go on, otherwise the code to fail with.
     int fault(Lock &lock, const std::string &call);
-    tee::GkAnswer check(Lock &lock, uint32_t user, View handle, View password);
     Bytes token(uint64_t challenge, uint64_t userId, uint64_t authenticatorId, tee::AuthType type) const;
     Bytes handleFor(uint64_t secureUserId, View password) const;
     void post(Event event, Bytes token = {});
@@ -75,7 +75,7 @@ private:
 
     Secret m_rootKey; ///< of Keymaster; survives everything but "wipe", as the next two
     Secret m_passwordKey; ///< of Gatekeeper
-    std::map<uint32_t, uint64_t> m_records; ///< Gatekeeper in its secure storage: user, secure user id; the counts are in m_failures
+    std::vector<std::pair<uint32_t, uint64_t>> m_records; ///< Gatekeeper: user, secure user id, the oldest first; the counts are in m_failures
     Secret m_tokenKey; ///< shared by the three devices, new with every boot
     uint32_t m_patchLevel = 1;
     std::vector<uint32_t> m_fingers;

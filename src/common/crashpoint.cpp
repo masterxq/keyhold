@@ -22,6 +22,7 @@ const std::vector<const char *> &crashPoints()
         "store-write", // the previous one is put aside or gone, the new one not written
         "store-saved", // the new store is valid
         "backend-enrolled", // the backend answered with a new credential that is not stored yet
+        "backend-retired", // the backend ended the enrolment before, the store still says that it has to
         "code-stored", // the code is valid in the store; the account is not marked, /etc/shadow has what it had
         "code-marked", // the account is marked as set up, /etc/shadow has what it had
         "login-begin", // keyhold-account: before /etc/shadow is replaced

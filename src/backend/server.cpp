@@ -118,14 +118,19 @@ private:
         }
         case Type::EnrollPin: {
             const Secret *pin = request.find(Tag::Pin);
-            if (!pin || pin->empty() || bool(request.find(Tag::OldPin)) != bool(request.find(Tag::Credential)))
+            const auto account = request.number(Tag::User);
+            if (!pin || pin->empty() || !account)
                 return invalid();
             Bytes credential;
-            Message reply = outcome(m_backend.enrollPin(*pin, request.get(Tag::Credential), request.find(Tag::OldPin), credential));
+            Message reply = outcome(m_backend.enrollPin(*account, *pin, request.get(Tag::Credential), credential));
             if (reply.status() == Status::Ok)
                 reply.add(Tag::Credential, credential);
             return reply;
         }
+        case Type::RetirePin:
+            if (request.get(Tag::Credential).empty())
+                return invalid();
+            return Message::reply(request, m_backend.retirePin(request.get(Tag::Credential), request.get(Tag::CurrentCredential)));
         case Type::Seal: {
             const Secret *payload = request.find(Tag::Payload);
             const auto method = Method(request.number(Tag::Method).value_or(0));

@@ -607,6 +607,70 @@ TEST(pin_change)
     CHECK(bench.unlock("2222") == Result::Ok);
 }
 
+TEST(the_old_pin_ends_with_its_change)
+{
+    Bench bench;
+    bench.control("finger add");
+    const std::string code = bench.code("1111");
+    const std::string key = bench.create("1111");
+    CHECK(bench.getWithFinger() == key);
+    const auto file = bench.work / "state/1000.json";
+    const auto copy = bench.work / "copy";
+    const auto oldFiles = [&](const std::string &old, const std::string &now) {
+        // someone kept the store from before the change
+        fs::copy_file(file, bench.work / "now", fs::copy_options::overwrite_existing);
+        fs::copy_file(copy, file, fs::copy_options::overwrite_existing);
+        bench.restart();
+        CHECK(bench.unlock(old) != Result::Ok && bench.get(old).empty());
+        CHECK(bench.wallet().empty());
+        fs::copy_file(bench.work / "now", file, fs::copy_options::overwrite_existing);
+        bench.restart();
+        CHECK(bench.unlock(now) == Result::Ok && bench.get(now) == key);
+    };
+    fs::copy_file(file, copy);
+    CHECK(bench.vault->changePin(Uid, pin("1111"), pin("2222")).ok());
+    CHECK(bench.getWithFinger() == key); // no PIN needed in between
+    CHECK(!bench.stateContains("retired"));
+    oldFiles("1111", "2222");
+
+    // the backend cannot end it right now
+    fs::copy_file(file, copy, fs::copy_options::overwrite_existing);
+    bench.control("fail remove");
+    CHECK(bench.vault->changePin(Uid, pin("2222"), pin("3333")).ok());
+    CHECK(bench.stateContains("retired"));
+    CHECK(bench.unlock("3333") == Result::Ok);
+    CHECK(bench.vault->changePin(Uid, pin("3333"), pin("4444")).ok());
+    bench.control("ok");
+    CHECK(bench.unlock("4444") == Result::Ok); // the next PIN makes up for it
+    CHECK(!bench.stateContains("retired"));
+    oldFiles("2222", "4444");
+
+    // a forgotten PIN is as good as changed
+    fs::copy_file(file, copy, fs::copy_options::overwrite_existing);
+    Vault::Restored restored;
+    CHECK(bench.vault->restore(Uid, pin(code), pin("5555"), restored).ok());
+    CHECK(!bench.stateContains("retired"));
+    oldFiles("4444", "5555");
+}
+
+TEST(many_pin_changes_leave_nothing_behind)
+{
+    Bench bench;
+    bench.code("1111");
+    std::string now = "1111";
+    // Gatekeeper has room for ten records, an enrolment takes two
+    for (int i = 0; i < 12; ++i) {
+        const std::string next = std::to_string(2000 + i);
+        if (i % 3 == 1)
+            bench.control("fail import 1 1"); // enrolled, and not used
+        if (bench.vault->changePin(Uid, pin(now), pin(next)).ok())
+            now = next;
+    }
+    CHECK(now == "2011");
+    bench.restart();
+    CHECK(bench.unlock(now) == Result::Ok);
+}
+
 // Runs the action once per crash point it passes (and per time it passes it), each time from the same start and with an
 // end at that point, and lets the check look at what is left.
 static void atEveryPoint(const std::function<void(Bench &)> &before, const std::function<void(Bench &)> &action,
@@ -684,24 +748,33 @@ TEST(crash_during_a_pin_change)
 {
     std::string key;
     std::string wallet;
+    std::string before;
+    const auto stored = [](Bench &bench) {
+        std::ifstream in(bench.work / "state/1000.json");
+        return std::string((std::istreambuf_iterator<char>(in)), {});
+    };
     atEveryPoint(
         [&](Bench &bench) {
             bench.code("1111");
             key = bench.create("1111");
             wallet = bench.wallet();
+            before = stored(bench);
         },
         [](Bench &bench) {
             bench.vault->changePin(Uid, pin("1111"), pin("2222"));
         },
-        [&](Bench &bench, const std::string &point) {
+        [&](Bench &bench, const std::string &) {
+            // the first write decides
+            const std::string now = stored(bench) == before ? "1111" : "2222";
             bench.restart();
-            const std::string now = point == "store-saved" ? "2222" : "1111";
+            CHECK(!bench.stateContains("retired")); // made up for at the start
+            CHECK(bench.unlock(now == "1111" ? "2222" : "1111") == Result::WrongPin);
             CHECK(bench.unlock(now) == Result::Ok && bench.wallet() == wallet && bench.get(now) == key);
             CHECK(bench.vault->changePin(Uid, pin(now), pin("3333")).ok());
             bench.restart();
             CHECK(bench.unlock("3333") == Result::Ok && bench.wallet() == wallet && bench.get("3333") == key);
         },
-        {"store-backup", "store-write", "store-saved", "backend-enrolled"});
+        {"store-backup", "store-write", "store-saved", "backend-enrolled", "backend-retired"});
 }
 
 TEST(crash_while_a_key_is_made_or_removed)
@@ -904,7 +977,7 @@ TEST(crash_while_restoring)
             CHECK(bench.vault->restore(Uid, pin(code), pin("1111"), restored).ok());
             CHECK(bench.get("1111") == key);
         },
-        {"store-write", "store-saved", "backend-enrolled"});
+        {"store-write", "store-saved", "backend-enrolled", "backend-retired"});
 }
 
 TEST(forgotten_pin_and_another_device)
@@ -1161,14 +1234,16 @@ TEST(crash_while_the_backend_is_switched)
             Vault::Restored restored;
             bench.vault->switchBackend(Uid, pin("1111"), {}, restored);
         },
-        [&](Bench &bench, const std::string &point) {
+        [&](Bench &bench, const std::string &) {
+            // the first write decides
+            const bool moved = bench.stateContains("\"backend\": \"simulator\"");
             bench.restart();
             CHECK(bench.letsIn(code) && bench.letsIn("1111") && bench.get("1111") == key);
             Vault::Restored restored;
-            CHECK(bench.vault->switchBackend(Uid, pin("1111"), {}, restored).result == (point == "store-saved" ? Result::Exists : Result::Ok));
+            CHECK(bench.vault->switchBackend(Uid, pin("1111"), {}, restored).result == (moved ? Result::Exists : Result::Ok));
             CHECK(bench.get("1111") == key);
         },
-        {"store-write", "store-saved", "backend-enrolled"});
+        {"store-write", "store-saved", "backend-enrolled", "backend-retired"});
 }
 
 int main(int argc, char **argv)

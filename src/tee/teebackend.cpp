@@ -18,9 +18,14 @@ namespace
 {
 constexpr size_t NonceSize = crypto_aead_aes256gcm_NPUBBYTES;
 constexpr size_t TagSize = crypto_aead_aes256gcm_ABYTES;
-// Gatekeeper users for enrolments. Other programs of the device may use fixed ones below, such as 0x4c53424b.
+// Gatekeeper users of our enrolments, away from those of Android and of other programs of the device. An account has two
+// places, so that a new enrolment never touches the one in use, and each place has a user for the PIN and one for the
+// probe. Fixed numbers, as Gatekeeper has room for few records, and nobody could clean up numbers that were forgotten.
 constexpr uint32_t FirstUser = 0x60000000;
-constexpr uint32_t Users = 0x0fffffff;
+constexpr uint32_t UsersPerPlace = 2;
+constexpr uint32_t UsersPerAccount = 2 * UsersPerPlace;
+constexpr uint32_t Accounts = 0x04000000;
+constexpr uint32_t CheckUser = FirstUser - 1;
 
 Status statusOf(KmError error)
 {
@@ -196,29 +201,45 @@ backend::Capabilities TeeBackend::capabilities()
     return {level, level, state};
 }
 
-Outcome TeeBackend::enrollPin(const Secret &pin, View oldCredential, const Secret *oldPin, Bytes &credential)
+Outcome TeeBackend::enrollPin(uint32_t account, const Secret &pin, View current, Bytes &credential)
 {
+    if (account >= Accounts)
+        return {Status::Invalid};
+    // The place that is not in use. What was in it before, if anything, was never stored or is retired.
+    const auto kept = Credential::parse(current);
     Credential result;
-    if (oldPin) {
-        const auto old = Credential::parse(oldCredential);
-        if (!old)
-            return {Status::Lost};
-        result = *old;
-        const Outcome outcome = explain(*old, m_gatekeeper.enroll(old->user, old->handle, *oldPin, pin, result.handle));
-        if (outcome.status != Status::Ok)
-            return outcome;
-    } else {
-        // Users nobody has: neither Android, whose records are in the same storage, nor an earlier enrolment of ours,
-        // which stays good until keyholdd has stored this one. The odd one beside it is for the probe.
-        result.user = FirstUser + 2 * randombytes_uniform(Users);
-        const Outcome outcome = outcomeOf(m_gatekeeper.enroll(result.user, {}, {}, pin, result.handle));
-        if (outcome.status != Status::Ok)
-            return outcome;
-        if (m_gatekeeper.enroll(result.user + 1, {}, {}, probeText(), result.probe).code != GkAnswer::Ok)
-            return {Status::Unavailable};
-    }
+    result.user = FirstUser + UsersPerAccount * account;
+    if (kept && kept->user == result.user)
+        result.user += UsersPerPlace;
+    const Outcome outcome = outcomeOf(m_gatekeeper.enroll(result.user, pin, result.handle));
+    if (outcome.status != Status::Ok)
+        return outcome;
+    if (m_gatekeeper.enroll(result.user + 1, probeText(), result.probe).code != GkAnswer::Ok)
+        return {Status::Unavailable};
     credential = result.pack();
     return {};
+}
+
+Status TeeBackend::retirePin(View credential, View current)
+{
+    const auto old = Credential::parse(credential);
+    const auto kept = Credential::parse(current);
+    if (!old || old->user < FirstUser || old->user >= FirstUser + UsersPerAccount * Accounts)
+        return Status::Ok; // none of ours
+    if (kept && kept->user == old->user)
+        return Status::Ok; // its place was given away, which ended it
+    const bool gone = m_gatekeeper.remove(old->user);
+    return m_gatekeeper.remove(old->user + 1) && gone ? Status::Ok : Status::Unavailable;
+}
+
+bool TeeBackend::gatekeeperWorks()
+{
+    Bytes handle;
+    Bytes token;
+    const bool works = m_gatekeeper.enroll(CheckUser, probeText(), handle).code == GkAnswer::Ok
+        && m_gatekeeper.verify(CheckUser, 0, handle, probeText(), token).code == GkAnswer::Ok;
+    m_gatekeeper.remove(CheckUser);
+    return works;
 }
 
 Outcome TeeBackend::explain(const Credential &credential, const GkAnswer &answer)
@@ -228,9 +249,11 @@ Outcome TeeBackend::explain(const Credential &credential, const GkAnswer &answer
         return outcome;
     Bytes token;
     const GkAnswer probe = m_gatekeeper.verify(credential.user + 1, 0, credential.probe, probeText(), token);
-    // only a clear refusal counts; it goes on refusing, with waiting times at some point
-    if (probe.code == GkAnswer::Wrong || probe.code == GkAnswer::Retry)
-        return {Status::Lost};
+    if (probe.code == GkAnswer::NoAnswer)
+        return {Status::Unavailable};
+    // Refused as well: it is lost, but only if a new enrolment works. Some devices call every fault a refusal.
+    if (probe.code != GkAnswer::Ok)
+        return {gatekeeperWorks() ? Status::Lost : Status::Unavailable};
     return outcome;
 }
 

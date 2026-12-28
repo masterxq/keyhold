@@ -153,6 +153,11 @@ Bytes serialize(const User &user)
         keys.append(object);
     }
     root[u"keys"] = keys;
+    QJsonArray retired;
+    for (const Retired &old : user.retired)
+        retired.append(QJsonObject{{u"backend"_s, QString::fromStdString(old.backend)}, {u"credential"_s, encode(old.credential)}});
+    if (!retired.isEmpty())
+        root[u"retired"] = retired;
     const QByteArray text = QJsonDocument(root).toJson();
     return {text.begin(), text.end()};
 }
@@ -197,6 +202,12 @@ std::optional<User> parse(View data)
         if (key.app.empty() || key.name.empty() || key.box.empty())
             return {};
         user.keys.push_back(std::move(key));
+    }
+    const QJsonArray retired = root[u"retired"].toArray();
+    for (const QJsonValue &value : retired) {
+        Retired old{value[u"backend"].toString().toStdString(), decode(value[u"credential"])};
+        if (!old.backend.empty() && old.backend.find('/') == std::string::npos && !old.credential.empty())
+            user.retired.push_back(std::move(old));
     }
     return user;
 }
@@ -315,6 +326,7 @@ bool Directory::archive(uint32_t uid)
     if (found == Load::Ok) {
         if (user.wrap)
             user.wrap->credential.clear();
+        user.retired.clear();
         data = serialize(user);
     } else if (const auto damaged = readFile(file(uid))) {
         data = *damaged;

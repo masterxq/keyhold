@@ -10,6 +10,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <fstream>
@@ -28,6 +29,7 @@ using wire::Tag;
 namespace
 {
 constexpr size_t MaxRunning = 16;
+constexpr size_t MaxRecords = 10; ///< of Gatekeeper
 // HardwareAuthToken: version, challenge, user id, authenticator id, type, timestamp, HMAC-SHA256
 constexpr size_t TokenSize = 69;
 constexpr size_t TokenSigned = TokenSize - 32;
@@ -91,7 +93,7 @@ void Simulator::load()
     for (size_t at = 0; at + 12 <= records.size(); at += 12) {
         uint32_t user;
         memcpy(&user, &records[at], sizeof user);
-        m_records[user] = load64(records, at + 4);
+        m_records.emplace_back(user, load64(records, at + 4));
     }
     m_patchLevel = state->number(Tag::Passes).value_or(1);
     const Bytes fingers = state->bytes(Tag::FingerList);
@@ -283,16 +285,32 @@ uint64_t Simulator::secureUserId(View handle)
     return handle.size() == HandleSize ? load64(handle, 1) : 0;
 }
 
-GkAnswer Simulator::check(Lock &lock, uint32_t user, View handle, View password)
+GkAnswer Simulator::enroll(uint32_t user, View password, Bytes &handle)
 {
+    Lock lock(m_mutex);
+    if (fault(lock, "enroll"))
+        return {GkAnswer::NoAnswer};
+    const uint64_t id = random64();
+    std::erase_if(m_records, [&](const auto &record) {
+        return record.first == user;
+    });
+    // no room: the oldest one goes
+    if (m_records.size() >= MaxRecords)
+        m_records.erase(m_records.begin());
+    m_records.emplace_back(user, id);
+    save();
+    handle = handleFor(id, password);
+    return {};
+}
+
+GkAnswer Simulator::verify(uint32_t user, uint64_t challenge, View handle, View password, Bytes &authToken)
+{
+    Lock lock(m_mutex);
     if (fault(lock, "verify"))
         return {GkAnswer::NoAnswer};
-    if (handle.size() != HandleSize)
+    // without its record the device refuses, as if the password were wrong
+    if (handle.size() != HandleSize || std::ranges::find(m_records, std::pair(user, load64(handle, 1))) == m_records.end())
         return {GkAnswer::Wrong};
-    // without its record Gatekeeper fails before it looks at the password
-    const auto record = m_records.find(user);
-    if (record == m_records.end() || record->second != load64(handle, 1))
-        return {GkAnswer::NoAnswer};
     const View id = handle.subspan(1, 8);
     m_failures.setClockOffset(m_clock);
     if (const uint32_t seconds = m_failures.wait(id))
@@ -304,35 +322,20 @@ GkAnswer Simulator::check(Lock &lock, uint32_t user, View handle, View password)
         return seconds ? GkAnswer{GkAnswer::Retry, seconds * 1000} : GkAnswer{GkAnswer::Wrong};
     }
     m_failures.success(id);
+    authToken = token(challenge, load64(handle, 1), 0, AuthType::Password);
     return {};
 }
 
-GkAnswer Simulator::enroll(uint32_t user, View oldHandle, View oldPassword, View password, Bytes &handle)
+bool Simulator::remove(uint32_t user)
 {
     Lock lock(m_mutex);
-    if (fault(lock, "enroll"))
-        return {GkAnswer::NoAnswer};
-    uint64_t id = random64();
-    if (!oldHandle.empty()) {
-        const GkAnswer answer = check(lock, user, oldHandle, oldPassword);
-        if (answer.code != GkAnswer::Ok)
-            return answer;
-        id = load64(oldHandle, 1);
-    } else {
-        m_records[user] = id;
-        save();
-    }
-    handle = handleFor(id, password);
-    return {};
-}
-
-GkAnswer Simulator::verify(uint32_t user, uint64_t challenge, View handle, View password, Bytes &authToken)
-{
-    Lock lock(m_mutex);
-    const GkAnswer answer = check(lock, user, handle, password);
-    if (answer.code == GkAnswer::Ok)
-        authToken = token(challenge, load64(handle, 1), 0, AuthType::Password);
-    return answer;
+    if (fault(lock, "remove"))
+        return false;
+    std::erase_if(m_records, [&](const auto &record) {
+        return record.first == user;
+    });
+    save();
+    return true;
 }
 
 // ---- finger sensor
@@ -411,7 +414,7 @@ std::string Simulator::command(const std::string &line)
     std::string verb, what;
     in >> verb >> what;
     const Lock lock(m_mutex);
-    static const std::set<std::string> Calls = {"import", "upgrade", "begin", "finish", "enroll", "verify", "finger"};
+    static const std::set<std::string> Calls = {"import", "upgrade", "begin", "finish", "enroll", "verify", "remove", "finger"};
     const auto newFinger = [&] {
         m_fingers.push_back(uint32_t(random64()));
         m_authenticatorId = random64();

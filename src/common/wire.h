@@ -22,6 +22,7 @@ enum class Type : uint16_t {
     AwaitFinger = 6,
     Finish = 7,
     CancelOperation = 8,
+    RetirePin = 9,
     // backend to keyholdd, while an operation waits for a finger
     FingerEvent = 0x20,
     // pam_keyhold to keyholdd; Login and ChangePin are answered twice: Working at once, then the reply
@@ -65,6 +66,7 @@ enum class Tag : uint16_t {
     BootId = 38,
     FingerList = 39,
     Handle = 40,
+    CurrentCredential = 41, ///< in RetirePin
     // from keyhold-account
     HasPassword = 48, ///< u32, 0 or 1
     Hash = 49,

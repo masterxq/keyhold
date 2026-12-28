@@ -32,6 +32,12 @@ struct Wrap {
     Bytes blob;
 };
 
+/// A PIN enrolment that was replaced and that the backend has yet to end.
+struct Retired {
+    std::string backend;
+    Bytes credential;
+};
+
 struct Recovery {
     Bytes salt;
     crypto::Cost cost;
@@ -50,6 +56,7 @@ struct User {
     std::optional<Wrap> wrap;
     std::optional<Recovery> recovery;
     std::vector<Key> keys;
+    std::vector<Retired> retired;
 
     /// The code was shown, the PIN is with the backend.
     bool setUp() const { return recovery.has_value(); }

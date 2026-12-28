@@ -21,7 +21,8 @@ public:
     TeeBackend(Keymaster &keymaster, Gatekeeper &gatekeeper, FingerSensor &finger, std::function<std::string()> boot = bootId);
 
     backend::Capabilities capabilities() override;
-    backend::Outcome enrollPin(const Secret &pin, View oldCredential, const Secret *oldPin, Bytes &credential) override;
+    backend::Outcome enrollPin(uint32_t account, const Secret &pin, View current, Bytes &credential) override;
+    Status retirePin(View credential, View current) override;
     Status seal(backend::Method method, View credential, const Secret &secret, Bytes &blob) override;
     Status begin(View blob, std::unique_ptr<backend::Operation> &operation) override;
 
@@ -29,6 +30,8 @@ private:
     friend class TeeOperation;
     /// Tells a wrong PIN from a Gatekeeper that forgot its key.
     backend::Outcome explain(const Credential &credential, const GkAnswer &answer);
+
+    bool gatekeeperWorks();
 
     Keymaster &m_keymaster;
     Gatekeeper &m_gatekeeper;

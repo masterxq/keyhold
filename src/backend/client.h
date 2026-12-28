@@ -19,7 +19,8 @@ public:
     void setPatience(std::shared_ptr<bool> hangs) { m_hangs = std::move(hangs); }
 
     Status capabilities(Capabilities &capabilities);
-    Outcome enrollPin(const Secret &pin, View oldCredential, const Secret *oldPin, Bytes &credential);
+    Outcome enrollPin(uint32_t account, const Secret &pin, View current, Bytes &credential);
+    Status retirePin(View credential, View current);
     Status seal(Method method, View credential, const Secret &secret, Bytes &blob);
     Status begin(View blob, uint32_t &operation);
     Outcome authorizePin(uint32_t operation, View credential, const Secret &pin);

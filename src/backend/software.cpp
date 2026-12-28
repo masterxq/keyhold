@@ -108,21 +108,23 @@ Outcome SoftwareBackend::unlock(View credential, const Secret &pin, std::optiona
     return {};
 }
 
-Outcome SoftwareBackend::enrollPin(const Secret &pin, View oldCredential, const Secret *oldPin, Bytes &credential)
+Outcome SoftwareBackend::enrollPin(uint32_t, const Secret &pin, View, Bytes &credential)
 {
-    std::optional<KeyPair> pair;
-    if (oldPin) {
-        const Outcome outcome = unlock(oldCredential, *oldPin, pair);
-        if (outcome.status != Status::Ok)
-            return outcome;
-    } else {
-        pair = KeyPair::random();
-    }
-    const auto locked = LockedPair::lock(*pair, pin);
+    const auto locked = LockedPair::lock(KeyPair::random(), pin);
     if (!locked)
         return {Status::Unavailable};
     credential = packCredential(*locked);
     return {};
+}
+
+Status SoftwareBackend::retirePin(View credential, View current)
+{
+    // nothing but the count is ours: a copy of a credential is all it takes to try PINs, here or elsewhere
+    const auto locked = unpackCredential(credential);
+    const auto kept = unpackCredential(current);
+    if (locked && (!kept || kept->publicKey != locked->publicKey))
+        m_failures.success(locked->publicKey);
+    return Status::Ok;
 }
 
 Status SoftwareBackend::seal(Method method, View credential, const Secret &secret, Bytes &blob)

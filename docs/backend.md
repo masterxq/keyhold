@@ -27,13 +27,14 @@ Numbers of types and tags are in [wire.h](../src/common/wire.h). u32 unless said
 | Type | Fields | Reply, besides `status` |
 |---|---|---|
 | 1 capabilities | | pin level (3), finger level (4): 0 none, 1 software, 2 hardware; finger state (9): 0 none, 1 ready, 2 no finger registered, 3 sensor does not answer |
-| 2 enroll-pin | pin (16, bytes); to keep the identity also old pin (17) and credential (18) | credential (18) |
+| 2 enroll-pin | account (8), pin (16, bytes), credential (18): the current one of the account, if any | credential (18) |
 | 3 seal | method (5): 1 pin, 2 finger; credential (18); payload (19) | blob (20) |
 | 4 begin | blob (20) | operation (6) |
 | 5 authorize-pin | operation (6), credential (18), pin (16) | with `locked-out`: seconds (2) |
 | 6 await-finger | operation (6) | events follow |
 | 7 finish | operation (6) | payload (19) |
 | 8 cancel | operation (6) | |
+| 9 retire-pin | credential (18), current credential (41) | |
 | 32 finger event, from the backend, id 0 | operation (6), event (7): 1 touched, 2 not recognised, 3 matched, 4 unavailable | |
 
 Status: 0 ok, 1 wrong pin, 2 locked out, 3 lost, 4 changed, 5 unavailable, 6 not approved, 7 invalid, 8 busy.
@@ -45,9 +46,12 @@ Status: 0 ok, 1 wrong pin, 2 locked out, 3 lost, 4 changed, 5 unavailable, 6 not
 - A PIN that is right is never called wrong. A backend that lost its own memory answers `lost` or `unavailable`.
 - Wrong PINs are counted across restarts and reboots, before the PIN is checked. The place for it is taken in advance: a full
   disk must not refuse the right PIN.
+- An enrolment is always a new identity: nothing that was sealed before opens with it. The current one of the account goes on
+  beside it, until keyholdd has stored the new one. Any other enrolment of the account may end, so one that a crash left
+  behind takes no room.
+- retire-pin ends an enrolment for good, for copies of its credential too, as far as the hardware can. `ok` also when it had
+  ended before, and for one that has the place of the current one.
 - Credentials and blobs are opaque to keyholdd, which stores them. The backend keeps no state that would have to match them.
-- With the old pair, enroll-pin gives a second credential for the same identity: every blob opens with either, until keyholdd
-  has stored the new one.
 - A proof counts for one operation and never leaves the backend.
 - No request may take more than a few seconds; keyholdd gives up then.
 

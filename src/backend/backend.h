@@ -59,8 +59,12 @@ class Backend
 public:
     virtual ~Backend() = default;
     virtual Capabilities capabilities() = 0;
-    /// With the old pair everything sealed stays valid, under the old credential too. Without it: a new identity.
-    virtual Outcome enrollPin(const Secret &pin, View oldCredential, const Secret *oldPin, Bytes &credential) = 0;
+    /// Always a new identity: nothing sealed before opens with it. The current enrolment of the account stays valid beside
+    /// it, any other one of the account may end, so what a crash leaves behind never adds up.
+    virtual Outcome enrollPin(uint32_t account, const Secret &pin, View current, Bytes &credential) = 0;
+    /// Ends an enrolment for good, copies of its credential included, as far as the hardware can. Fine if it ended
+    /// before. The current one of the account is named so that it cannot be the one that ends.
+    virtual Status retirePin(View credential, View current) = 0;
     /// Needs no approval.
     virtual Status seal(Method method, View credential, const Secret &secret, Bytes &blob) = 0;
     virtual Status begin(View blob, std::unique_ptr<Operation> &operation) = 0;

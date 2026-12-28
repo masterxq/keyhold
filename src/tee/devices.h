@@ -49,21 +49,23 @@ public:
     virtual void abort(uint64_t operationHandle) = 0;
 };
 
-/// NoAnswer is also what Gatekeeper calls a general failure: for one, its failure record of this user is gone. When it
-/// lost its password key it says Wrong, as it cannot tell either.
+/// Wrong is not always about the password: it is also what Gatekeeper says without its password key, or without the
+/// failure record of the user.
 struct GkAnswer {
     enum Code { Ok, Wrong, Retry, NoAnswer } code = Ok;
     uint32_t retryMs = 0; ///< with Retry
 };
 
-/// It keeps one failure record per user, bound to the secure user id of the last enrolment without an old handle: such
-/// an enrolment ends every handle this user had before.
+/// It keeps one failure record per user, bound to the secure user id of the last enrolment. There is room for few.
 class Gatekeeper
 {
 public:
     virtual ~Gatekeeper() = default;
-    virtual GkAnswer enroll(uint32_t user, View oldHandle, View oldPassword, View password, Bytes &handle) = 0;
+    /// Without an old password: a new secure user id, and the end of every handle this user had before.
+    virtual GkAnswer enroll(uint32_t user, View password, Bytes &handle) = 0;
     virtual GkAnswer verify(uint32_t user, uint64_t challenge, View handle, View password, Bytes &authToken) = 0;
+    /// deleteUser. True also when there is nothing to delete.
+    virtual bool remove(uint32_t user) = 0;
     /// The secure user id inside of a password handle.
     virtual uint64_t secureUserId(View handle) = 0;
 };

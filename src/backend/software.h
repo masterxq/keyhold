@@ -15,7 +15,8 @@ public:
     explicit SoftwareBackend(const std::string &stateDirectory);
 
     Capabilities capabilities() override;
-    Outcome enrollPin(const Secret &pin, View oldCredential, const Secret *oldPin, Bytes &credential) override;
+    Outcome enrollPin(uint32_t account, const Secret &pin, View current, Bytes &credential) override;
+    Status retirePin(View credential, View current) override;
     Status seal(Method method, View credential, const Secret &secret, Bytes &blob) override;
     Status begin(View blob, std::unique_ptr<Operation> &operation) override;
 

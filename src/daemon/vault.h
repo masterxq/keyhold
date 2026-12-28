@@ -181,14 +181,17 @@ private:
     Answer open(const store::Wrap &wrap, const Secret &pin, Secret &wrappingKey, bool *begun = nullptr) const;
     Answer openWrap(uint32_t uid, const User &user, const Secret &pin, Secret &wrappingKey);
     /// With a wrapping key the present one moves to this backend, without there is a new one.
-    Answer newWrap(User &user, const std::string &backend, const Secret &pin, Secret &wrappingKey) const;
+    /// The PIN enrolment before it goes to User::retired.
+    Answer newWrap(uint32_t uid, User &user, const std::string &backend, const Secret &pin, Secret &wrappingKey) const;
+    /// Has the backend end the enrolments that were replaced, once the store no longer needs them.
+    void endRetired(uint32_t uid, User &user);
     /// Backend empty: the one in use.
     Answer restoreIn(const std::string &backend, uint32_t uid, const Secret &typedCode, const Secret &pin, Restored &restored);
     bool openWallet(uint32_t uid, const User &user, const Secret &wrappingKey);
     void sealFinger(uint32_t uid, const User &user, const Secret &wrappingKey);
     bool fingerReady(uint32_t uid, const User &user);
     /// What can be done once a PIN opened everything.
-    void afterPin(uint32_t uid, const User &user, const Secret &wrappingKey);
+    void afterPin(uint32_t uid, User &user, const Secret &wrappingKey);
 
     /// The pair of a text that is the valid code of this store.
     std::optional<crypto::KeyPair> codeOf(const User &user, const Secret &text) const;

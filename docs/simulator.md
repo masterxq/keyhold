@@ -22,11 +22,11 @@ line, read one line. The answer is `ok`, `error ...`, or the text of `state`.
 | `clock SECONDS` | time passes, for waiting times after wrong PINs |
 | `reboot` | the devices start again: operations, tokens and prepared fingers are gone |
 | `update` | new firmware: keys need an upgrade |
-| `wipe [keymaster` \| `gatekeeper` \| `records]` | memory is lost for good, all of it or one part. `keymaster`: keys are invalid. `gatekeeper`: the password key is gone, every PIN is refused as wrong. `records`: the failure records are gone, every check of a PIN is a general failure |
+| `wipe [keymaster` \| `gatekeeper` \| `records]` | memory is lost for good, all of it or one part. `keymaster`: keys are invalid. `gatekeeper`: the password key is gone, every PIN is refused as wrong. `records`: the failure records are gone, every PIN is refused as well |
 | `crash` | the process ends |
 | `state` | `name=value` pairs: fingers, scanning, operations, tee, sensor, and how often each call came |
 
-Calls: `import`, `upgrade`, `begin`, `finish` (Keymaster), `enroll`, `verify` (Gatekeeper), `finger` (start of the sensor).
+Calls: `import`, `upgrade`, `begin`, `finish` (Keymaster), `enroll`, `verify`, `remove` (Gatekeeper), `finger` (start of the sensor).
 
 ## Crash points
 

@@ -165,7 +165,7 @@ Every call with a PIN checks it, so any program of the user may call. Those mark
 | `ConfirmRecovery(h code)` | this code was shown: it is valid now and the one before is not; an account is set up by this. Fine if it is valid already, so a page may repeat a call that got no answer. Without it nothing changed, a restart forgets the code, and the next `Begin...` makes another. `NotFound`: this code will never be valid, as another one took its place or the service started again; the page has to say so and to show a new one |
 | `CancelRecovery(h code)` | gives this code up, no other |
 | `CheckCode(h code) -> b` | typing errors only |
-| `ChangePin(h old, h new)` | one write; `Unavailable` while the backend is silent |
+| `ChangePin(h old, h new)` | one write, after which the old PIN opens nothing; `Unavailable` while the backend is silent |
 | `Restore(h code, h pin) -> a{sv}` | sets this PIN and brings back what was lost: `wallet` (b), `restored` (u), `not-restored` (u). An empty code * after an unlock with it. Always in the backend in use; `Unavailable` while that is silent (`new-pin` false) |
 | `StartOver(h pin)` | gives up application keys that are lost |
 | `SwitchBackend(u uid, h text, h pin) -> a{sv}` | root only (`keyholdctl switch-backend`): moves the account to the default backend in one write. With the PIN, which stays, or with the code and a new PIN. Answers as `Restore`; `Exists` if it is there already |
@@ -177,12 +177,20 @@ Errors: those above and `WrongPin`, `LockedOut` (message: seconds), `BadCode` (t
 Unix socket (`SOCK_SEQPACKET`), root only, versioned messages ([backend.md](backend.md)). One connection is one context:
 closing it cancels its operations. A proof (for example a hardware authentication token) never leaves the backend. Backends
 keep no state that belongs to keyholdd: the credential is the PIN enrolment (as the password handle of Gatekeeper) and stored
-by keyholdd, so that a PIN change becomes valid with one write.
+by keyholdd.
+
+**A new PIN** gets a new enrolment and a new wrapping key, and everything in the store is encrypted again with that key. One
+write makes all of it valid; then the backend ends the enrolment before, which the store notes until it is done
+(`retired`). A crash leaves the old PIN or the new one, never both and never none. From then on the old PIN opens nothing,
+not even with a copy of the old files. Limits: what someone copied and opened while the old PIN was valid is his, the
+password of the wallet included; the software backend cannot take anything back, as a copy of its files is all it takes to
+try PINs; and see the device for what its hardware keeps on the disk.
 
 | Message | Meaning |
 |---|---|
 | capabilities | PIN and finger: hardware, software, none; state of the finger |
-| enroll-pin(new, credential?, old?) -> credential | with the old pair: blobs stay valid under both credentials. Without: a new identity |
+| enroll-pin(account, new, current credential?) -> credential | a new identity; the current one stays valid beside it |
+| retire-pin(credential, current credential?) | the enrolment opens nothing any more |
 | seal(method, credential, secret) -> blob | needs no approval. Method `pin` (persistent) or `finger` (valid until reboot or a changed finger list) |
 | begin(blob) -> operation | errors: `lost` (blob will never open again), `changed` (finger list), `unavailable` |
 | authorize-pin(operation, credential, pin) | ok, wrong, locked out for n seconds, `lost` (the enrolment is not known any more; never reported as wrong) |
@@ -206,7 +214,8 @@ Without one it is `software`.
 handle, so without its password key every PIN is just wrong (`ERROR_INVALID`, later waiting times), and without the failure
 record of the user it fails with `ERROR_UNKNOWN` before it looks at the PIN. Keymaster in turn answers `INVALID_KEY_BLOB` in
 `begin`, before any PIN is asked. The Android logic therefore enrols a second, public text beside the PIN, under a user of its
-own. When a PIN is refused it tries that text: refused as well means that the enrolment is lost, not that the PIN is wrong.
+own. When a PIN is refused it tries that text: refused as well means that the enrolment is lost, not that the PIN is wrong,
+provided that a new enrolment works. Otherwise the hardware is out of order, which is no loss.
 
 ## Recovery
 

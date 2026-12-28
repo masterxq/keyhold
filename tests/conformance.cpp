@@ -39,14 +39,16 @@ static Secret pin(const char *text)
 
 struct Sealed {
     Client client{socketPath};
+    uint32_t account;
     Bytes credential;
     Secret secret = Secret::random(32);
     Bytes blob;
     uint32_t operation = 0;
 
-    explicit Sealed(Method method = Method::Pin)
+    explicit Sealed(Method method = Method::Pin, uint32_t account = 1000)
+        : account(account)
     {
-        REQUIRE(client.enrollPin(pin("1234"), {}, nullptr, credential).status == Status::Ok);
+        REQUIRE(client.enrollPin(account, pin("1234"), {}, credential).status == Status::Ok);
         REQUIRE(client.seal(method, credential, secret, blob) == Status::Ok);
     }
     // the way a secret comes back
@@ -162,32 +164,56 @@ TEST(cancelled_operation_is_gone)
     CHECK(sealed.client.finish(sealed.operation, back) == Status::Invalid);
 }
 
-TEST(pin_change_keeps_blobs)
+TEST(a_new_enrolment_leaves_the_current_one_alone)
 {
     Sealed sealed;
     Bytes next;
-    const Secret old = pin("1234");
-    REQUIRE(sealed.client.enrollPin(pin("567890"), sealed.credential, &old, next).status == Status::Ok);
+    REQUIRE(sealed.client.enrollPin(sealed.account, pin("567890"), sealed.credential, next).status == Status::Ok);
+    // nothing stored it yet: the one before still opens everything, the new one nothing of it
+    CHECK(sealed.openWith(sealed.credential, "1234") == Status::Ok);
+    CHECK(sealed.openWith(next, "567890") != Status::Ok);
+    // as after a crash: again, several times
+    for (int i = 0; i < 12; ++i)
+        REQUIRE(sealed.client.enrollPin(sealed.account, pin("567890"), sealed.credential, next).status == Status::Ok);
+    CHECK(sealed.openWith(sealed.credential, "1234") == Status::Ok);
+    REQUIRE(sealed.client.seal(Method::Pin, next, sealed.secret, sealed.blob) == Status::Ok);
     CHECK(sealed.openWith(next, "567890") == Status::Ok);
     CHECK(sealed.openWith(next, "1234") == Status::WrongPin);
-    // a crash before the new credential is stored: the old one still opens everything
-    CHECK(sealed.openWith(sealed.credential, "1234") == Status::Ok);
 }
 
-TEST(pin_change_needs_the_old_pin)
+TEST(a_retired_enrolment_opens_nothing)
 {
     Sealed sealed;
     Bytes next;
-    const Secret wrong = pin("0000");
-    CHECK(sealed.client.enrollPin(pin("567890"), sealed.credential, &wrong, next).status == Status::WrongPin);
-    CHECK(next.empty());
+    REQUIRE(sealed.client.enrollPin(sealed.account, pin("567890"), sealed.credential, next).status == Status::Ok);
+    // never the one in use, whatever keyholdd asks for
+    CHECK(sealed.client.retirePin(sealed.credential, sealed.credential) == Status::Ok);
+    CHECK(sealed.openWith(sealed.credential, "1234") == Status::Ok);
+
+    CHECK(sealed.client.retirePin(sealed.credential, next) == Status::Ok);
+    CHECK(sealed.client.retirePin(sealed.credential, next) == Status::Ok);
+    Capabilities capabilities;
+    REQUIRE(sealed.client.capabilities(capabilities) == Status::Ok);
+    if (capabilities.pin == Level::Hardware)
+        CHECK(sealed.openWith(sealed.credential, "1234") != Status::Ok);
+    REQUIRE(sealed.client.seal(Method::Pin, next, sealed.secret, sealed.blob) == Status::Ok);
+    CHECK(sealed.openWith(next, "567890") == Status::Ok);
+
+    // and back in the place of the first one, whose retirement comes late
+    Bytes third;
+    REQUIRE(sealed.client.enrollPin(sealed.account, pin("1234"), next, third).status == Status::Ok);
+    CHECK(sealed.client.retirePin(sealed.credential, third) == Status::Ok);
+    REQUIRE(sealed.client.seal(Method::Pin, third, sealed.secret, sealed.blob) == Status::Ok);
+    CHECK(sealed.openWith(third, "1234") == Status::Ok);
+    if (capabilities.pin == Level::Hardware)
+        CHECK(sealed.openWith(sealed.credential, "1234") != Status::Ok);
 }
 
 TEST(new_identity_does_not_open_old_blobs)
 {
     Sealed sealed;
     Bytes stranger;
-    REQUIRE(sealed.client.enrollPin(pin("1234"), {}, nullptr, stranger).status == Status::Ok);
+    REQUIRE(sealed.client.enrollPin(1001, pin("1234"), {}, stranger).status == Status::Ok);
     CHECK(sealed.openWith(stranger, "1234") != Status::Ok);
 }
 
@@ -213,13 +239,10 @@ TEST(wrong_pins_lock_out)
     Outcome outcome = sealed.client.authorizePin(sealed.operation, sealed.credential, pin("0000"));
     CHECK(outcome.status == Status::LockedOut);
     CHECK(outcome.seconds > 0 && outcome.seconds <= 30);
-    // the right PIN has to wait as well, and enrolling is no way around
+    // the right PIN has to wait as well
     CHECK(sealed.client.authorizePin(sealed.operation, sealed.credential, pin("1234")).status == Status::LockedOut);
-    Bytes next;
-    const Secret old = pin("1234");
-    CHECK(sealed.client.enrollPin(pin("567890"), sealed.credential, &old, next).status == Status::LockedOut);
     // someone else is not affected
-    Sealed other;
+    Sealed other(Method::Pin, 1001);
     CHECK(other.openWith(other.credential, "1234") == Status::Ok);
     if (!controlPath.empty()) {
         control("clock 31");
@@ -362,9 +385,9 @@ TEST(a_hang_ends_with_the_time_limit)
     Client client(socketPath, 300);
     Bytes credential;
     control("hang enroll");
-    CHECK(client.enrollPin(pin("1234"), {}, nullptr, credential).status == Status::Unavailable);
+    CHECK(client.enrollPin(1000, pin("1234"), {}, credential).status == Status::Unavailable);
     control("ok");
-    CHECK(client.enrollPin(pin("1234"), {}, nullptr, credential).status == Status::Ok);
+    CHECK(client.enrollPin(1000, pin("1234"), {}, credential).status == Status::Ok);
 }
 
 int main(int argc, char **argv)

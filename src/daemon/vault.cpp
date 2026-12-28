@@ -208,6 +208,7 @@ void Vault::start()
             user.account = name;
             m_directory.save(uid, user, Previous::Keep);
         }
+        endRetired(uid, user);
     }
 }
 
@@ -241,8 +242,9 @@ Answer Vault::openWrap(uint32_t uid, const User &user, const Secret &pin, Secret
     return answer;
 }
 
-Answer Vault::newWrap(User &user, const std::string &backend, const Secret &pin, Secret &wrappingKey) const
+Answer Vault::newWrap(uint32_t uid, User &user, const std::string &backend, const Secret &pin, Secret &wrappingKey) const
 {
+    const Bytes current = user.wrap && user.wrap->backend == backend ? user.wrap->credential : Bytes();
     store::Wrap wrap;
     wrap.backend = backend;
     if (wrappingKey.empty()) {
@@ -252,13 +254,28 @@ Answer Vault::newWrap(User &user, const std::string &backend, const Secret &pin,
         wrap.id = user.wrap->id;
     }
     Client client = this->client(wrap.backend);
-    if (client.enrollPin(pin, {}, nullptr, wrap.credential).status != BackendStatus::Ok)
+    if (client.enrollPin(uid, pin, current, wrap.credential).status != BackendStatus::Ok)
         return {Result::Unavailable};
     CRASH_POINT("backend-enrolled");
     if (client.seal(Method::Pin, wrap.credential, wrappingKey, wrap.blob) != BackendStatus::Ok)
         return {Result::Unavailable};
+    if (user.wrap && !user.wrap->credential.empty())
+        user.retired.push_back({user.wrap->backend, user.wrap->credential});
     user.wrap = std::move(wrap);
     return {};
+}
+
+void Vault::endRetired(uint32_t uid, User &user)
+{
+    if (user.retired.empty() || !user.wrap)
+        return;
+    const size_t count = std::erase_if(user.retired, [&](const store::Retired &old) {
+        const bool same = old.backend == user.wrap->backend;
+        return client(old.backend).retirePin(old.credential, same ? user.wrap->credential : Bytes()) == BackendStatus::Ok;
+    });
+    CRASH_POINT("backend-retired");
+    if (count && !m_directory.save(uid, user, Previous::Drop))
+        qCWarning(lcVault) << "cannot store that the earlier PIN of user" << uid << "has ended; trying again";
 }
 
 bool Vault::openWallet(uint32_t uid, const User &user, const Secret &wrappingKey)
@@ -299,8 +316,9 @@ bool Vault::fingerReady(uint32_t uid, const User &user)
     return client.begin(session.fingerBlob, operation) == BackendStatus::Ok;
 }
 
-void Vault::afterPin(uint32_t uid, const User &user, const Secret &wrappingKey)
+void Vault::afterPin(uint32_t uid, User &user, const Secret &wrappingKey)
 {
+    endRetired(uid, user);
     Session &session = sessionOf(uid);
     session.code.reset(); // the PIN works, so nothing has to be restored without a question
     if (!fingerReady(uid, user))
@@ -659,7 +677,9 @@ Answer Vault::draftRecovery(uint32_t uid, User &user, const Secret &pin, Secret 
                 return {Result::KeyLost};
         }
     } else {
-        if (const Answer answer = newWrap(user, m_settings.backend, pin, draft.wrappingKey); !answer.ok())
+        // the draft of another page ends even if this fails: the new enrolment takes the place of its own
+        sessionOf(uid).draft.reset();
+        if (const Answer answer = newWrap(uid, user, m_settings.backend, pin, draft.wrappingKey); !answer.ok())
             return answer;
         draft.wrap = user.wrap;
     }
@@ -801,20 +821,35 @@ Answer Vault::changePin(uint32_t uid, const Secret &old, const Secret &pin)
         return {Result::NotSetUp};
     if (!user.wrap)
         return {Result::Unavailable};
-    // a new PIN for something that does not open any more would only look like a success
-    Client client = this->client(user.wrap->backend);
-    uint32_t operation = 0;
-    if (client.begin(user.wrap->blob, operation) != BackendStatus::Ok)
-        return {Result::Unavailable};
-    client.cancel(operation);
-    Bytes credential;
-    const Answer answer = answerOf(client.enrollPin(pin, user.wrap->credential, &old, credential));
-    if (!answer.ok())
+    Secret before;
+    if (const Answer answer = open(*user.wrap, old, before); !answer.ok())
         return answer.result == Result::KeyLost ? Answer{Result::Unavailable} : answer;
-    CRASH_POINT("backend-enrolled");
-    user.wrap->credential = std::move(credential);
-    // both credentials open the same, so the only thing that matters is that no version with the old one stays
-    return {m_directory.save(uid, user, Previous::Drop) ? Result::Ok : Result::Unavailable};
+    const auto wallet = store::openWallet(before, user);
+    if (!wallet)
+        return {Result::Unavailable};
+    // Everything new, so that the old PIN opens nothing from now on, not even with a copy of the old files. One write
+    // decides which of the two counts.
+    const std::string beforeId = user.wrap->id;
+    Secret wrappingKey;
+    if (const Answer answer = newWrap(uid, user, user.wrap->backend, pin, wrappingKey); !answer.ok())
+        return answer;
+    user.wallet = store::boxWallet(wrappingKey, *wallet);
+    for (store::Key &key : user.keys) {
+        // one that does not open stays as it is: lost, and the code may bring it back
+        const auto secret = key.wrapId == beforeId ? store::openKey(before, key) : std::nullopt;
+        if (!secret)
+            continue;
+        key.box = store::boxKey(wrappingKey, key.app, key.name, *secret);
+        key.wrapId = user.wrap->id;
+    }
+    if (!m_directory.save(uid, user, Previous::Drop))
+        return {Result::Unavailable};
+    endRetired(uid, user);
+    Session &session = sessionOf(uid);
+    session.draft.reset(); // made for the wrapping key before
+    session.fingerBlob.clear(); // the same
+    sealFinger(uid, user, wrappingKey);
+    return {};
 }
 
 Answer Vault::restore(uint32_t uid, const Secret &typedCode, const Secret &pin, Restored &restored)
@@ -877,7 +912,7 @@ Answer Vault::restoreIn(const std::string &backend, uint32_t uid, const Secret &
     const bool stays = backend.empty() || backend == used;
     if (!stays || !openWrap(uid, user, pin, wrappingKey).ok()) {
         wrappingKey = {};
-        if (!newWrap(user, stays ? used : backend, pin, wrappingKey).ok())
+        if (!newWrap(uid, user, stays ? used : backend, pin, wrappingKey).ok())
             return {Result::Unavailable};
     }
     user.account = m_account.name(uid);
@@ -897,6 +932,8 @@ Answer Vault::restoreIn(const std::string &backend, uint32_t uid, const Secret &
     if (!m_directory.save(uid, user, Previous::Drop))
         return {Result::Unavailable};
     settleLogin(uid, user);
+    endRetired(uid, user);
+    session.fingerBlob.clear();
     session.wrapLost = session.codeNeeded = session.pinTrouble = false;
     session.code.reset();
     session.wallet = wallet->clone();
@@ -924,12 +961,14 @@ Answer Vault::switchBackend(uint32_t uid, const Secret &text, const Secret &newP
     Secret wrappingKey;
     if (const Answer answer = open(*user.wrap, text, wrappingKey); !answer.ok())
         return answer;
-    if (!newWrap(user, m_settings.backend, text, wrappingKey).ok() || !m_directory.save(uid, user, Previous::Drop))
+    if (!newWrap(uid, user, m_settings.backend, text, wrappingKey).ok() || !m_directory.save(uid, user, Previous::Drop))
         return {Result::Unavailable};
     restored.wallet = true;
     restored.keys = uint32_t(user.keys.size());
     Session &session = sessionOf(uid);
     session.wrapLost = session.codeNeeded = session.pinTrouble = false;
+    session.fingerBlob.clear();
+    endRetired(uid, user);
     openWallet(uid, user, wrappingKey);
     sealFinger(uid, user, wrappingKey);
     return {};

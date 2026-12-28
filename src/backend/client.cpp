@@ -75,16 +75,21 @@ static Outcome outcomeOf(const std::optional<Message> &reply)
     return {reply->status(), reply->number(Tag::Seconds).value_or(0)};
 }
 
-Outcome Client::enrollPin(const Secret &pin, View oldCredential, const Secret *oldPin, Bytes &credential)
+Outcome Client::enrollPin(uint32_t account, const Secret &pin, View current, Bytes &credential)
 {
     Message request(Type::EnrollPin, ++m_lastId);
-    request.add(Tag::Pin, pin);
-    if (oldPin)
-        request.add(Tag::Credential, oldCredential).add(Tag::OldPin, *oldPin);
+    request.add(Tag::User, account).add(Tag::Pin, pin).add(Tag::Credential, current);
     const auto reply = call(request);
     if (reply && reply->status() == Status::Ok)
         credential = reply->bytes(Tag::Credential);
     return outcomeOf(reply);
+}
+
+Status Client::retirePin(View credential, View current)
+{
+    Message request(Type::RetirePin, ++m_lastId);
+    request.add(Tag::Credential, credential).add(Tag::CurrentCredential, current);
+    return outcomeOf(call(request)).status;
 }
 
 Status Client::seal(Method method, View credential, const Secret &secret, Bytes &blob)

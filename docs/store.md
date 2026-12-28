@@ -42,6 +42,9 @@ Afterwards:
     "wrap": "0123456789abcdef",   id of the wrapping key; another one than above: lost
     "box": "…",               the key, encrypted with the wrapping key
     "recovery": "…"           the same, sealed to the recovery key; missing when it is not recoverable
+  }],
+  "retired": [{               PIN enrolments that were replaced and that the backend has yet to end; mostly missing
+    "backend": "…", "credential": "…"
   }]
 }
 ```

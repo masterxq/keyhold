@@ -20,7 +20,7 @@ Agent::Agent(QObject *parent)
 {
     // Window and request of an application that was just opened reach us on two ways
     m_patience.setSingleShot(true);
-    m_patience.setInterval(400);
+    m_patience.setInterval(1500);
     connect(&m_patience, &QTimer::timeout, this, [this] {
         decide(true);
     });

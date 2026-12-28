@@ -4,9 +4,9 @@ import re
 import time
 
 from case import case, error, expect, ok, wait_until
-from phone import PIN
+from phone import BenchError, PIN
 from setup import CODE, CRASH_FILE, STORE
-from vault import CREATE, GET, create
+from vault import CREATE, GET, LOCK_STATE, TOO_SOON, create
 
 BOTH = ["de_DE", "en_US"]
 NEW = "5678"
@@ -257,21 +257,19 @@ def forgotten(bench):
     expect(p.account_accepts(p.code), "the code stays the same")
 
 
-LOCK_STATE = "/usr/share/plasma/shells/org.kde.plasma.mobileshell/contents/lockscreen/LockScreenState.qml"
-TOO_SOON = "sed -i 's/if (!failDelayActive && /if (/' " + LOCK_STATE
-
-
 @case("F19-early-return", "The whole code and Return within the waiting time after a failed PIN: it counts once the time is over, nobody types twice",
       needs="ui", seconds=110, languages=BOTH,
       breaks={"return-too-soon": TOO_SOON, "return-lost": TOO_SOON + "; sed -i 's/if (!root.responded) {/if (false) {/' " + LOCK_STATE})
 def early_return(bench):
     p = bench.unlocked_phone()
+    # PAM waits 1.5 to 2.5 s, too short to type in it for sure; with this 3 to 5 s
+    p.root("sed -i '1a auth optional pam_faildelay.so delay=4000000' /etc/pam.d/kde")
 
     def code_at_once(begin):
-        p.call("text", p.code, 0.02)
-        p.call("key", "Return")
+        p.call("text", p.code.lower() + "\n", 0.01)  # after a capital letter the test's Shift is now and then still down
         seconds = time.monotonic() - begin
-        expect(seconds < 2.7, "the test types within the waiting time of KDE", seconds)
+        if seconds > 2.7:
+            raise BenchError("the test types too slowly for the waiting time of KDE: %.1f s" % seconds)
         wait_until(lambda: not p.locked(), 8, 0.05, "the code unlocks without being typed again")
         expect("too soon" not in p.root("journalctl -b --no-pager").stdout, "no login was tried within the waiting time")
 

@@ -102,7 +102,7 @@ def key(name):
 
 def text(value, pause=0.02):
     for ch in value:
-        device().keysym(ord(ch))
+        device().keysym(NAMED["Return"] if ch == "\n" else ord(ch))
         if ch.isupper():
             device().keysym(0xFFE1)  # otherwise Shift stays pressed for the next character
         time.sleep(pause)

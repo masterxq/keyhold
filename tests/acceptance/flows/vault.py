@@ -500,9 +500,12 @@ def everywhere(bench):
     p.unlock("5678")
 
 
-@case("F3-fast-keys", "Keys that come faster than the screen is drawn are all taken, also right after a wrong PIN; Return waits its turn",
-      needs="ui", seconds=60, breaks={"last-key-only": "sed -i 's/root.lockScreenState.password = text;/root.lockScreenState.password += text.charAt(text.length - 1);/' "
-                                      "/usr/share/plasma/shells/org.kde.plasma.mobileshell/contents/lockscreen/PasswordBar.qml"})
+LOCK_STATE = "/usr/share/plasma/shells/org.kde.plasma.mobileshell/contents/lockscreen/LockScreenState.qml"
+TOO_SOON = "sed -i 's/if (!failDelayActive && /if (/' " + LOCK_STATE
+
+
+@case("F3-fast-keys", "Keys typed as fast as possible are all taken, also right after a wrong PIN; Return waits its turn",
+      needs="ui", seconds=60, breaks={"return-too-soon": TOO_SOON})
 def fast_keys(bench):
     p = bench.phone()
     p.open_keypad()

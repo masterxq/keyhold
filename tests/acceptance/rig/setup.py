@@ -120,7 +120,8 @@ class KeyholdPhone(Phone):
             self.enter_pin(PIN)
         wait_until(self.letters, 10, 0.1, "the lock screen switches to letters by itself")
         self.pause(pause)
-        self.call("text", code or self.code, 0.1)  # as fast as a person; the lock screen of KDE loses faster keys
+        # small letters: after a capital one the Shift of the test is now and then still down
+        self.call("text", (code or self.code).lower(), 0.1)  # as fast as a person; the lock screen of KDE loses faster keys
         begin = time.monotonic()
         self.call("key", "Return")
         wait_until(lambda: not self.locked(), seconds, 0.05, "the recovery code unlocks the phone")

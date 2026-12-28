@@ -23,7 +23,8 @@ Everything is told by the environment of `keyhold-android-tee`, in a drop-in of 
 The package of the device also
 
 - adds the binder device to the unit (`DeviceAllow=`, `BindPaths=`),
-- has `keyhold.service` want `keyhold-android-tee.socket` and `keyhold-android-tee.service`: the socket is not enabled by itself,
+- has `keyhold.service` want `keyhold-android-tee.socket` and `keyhold-android-tee.service`: neither is enabled by itself,
+  and both stop and start again with `keyhold.service`,
 - lets the unit of the HAL end with `keyhold-android-tee.service` (`BindsTo=`), as it registers only once,
 - makes the backend the default: `Backend=android-tee` in `/usr/lib/keyhold/conf.d/50-device.conf`.
 

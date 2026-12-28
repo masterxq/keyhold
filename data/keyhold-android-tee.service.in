@@ -1,6 +1,7 @@
 [Unit]
 Description=Android backend of keyhold
 Requires=keyhold-android-tee.socket
+PartOf=keyhold.service
 # while a HAL is not there, every start again is worth it
 StartLimitIntervalSec=0
 

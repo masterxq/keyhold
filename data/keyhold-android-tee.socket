@@ -1,6 +1,8 @@
-# Not enabled by itself: the package of a device with these HALs wants it (docs/android-tee.md).
+# Not enabled and not started by itself: keyhold.service wants it on a device with these HALs (docs/android-tee.md), and it
+# goes with keyhold.service.
 [Unit]
 Description=Android backend of keyhold
+PartOf=keyhold.service
 
 [Socket]
 ListenSequentialPacket=/run/keyhold/backend/android-tee.sock

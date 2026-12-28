@@ -110,6 +110,8 @@ wallet = Process("/usr/bin/testwallet")
 number = wallet.begin(WALLET, "GetPassword")
 password = wallet.key(number)
 equal((login(PIN), login("9999")), (0, 7))
+equal(run("systemctl", "is-active", "keyhold-android-tee.socket", "keyhold-android-tee.service", check=False).stdout.split(),
+      ["inactive", "inactive"], "nobody asked for this backend")
 wallet.close()
 
 # removed before the set-up: the wallet has a password that nobody knows
@@ -226,10 +228,24 @@ with open("/etc/pam.d/common-auth") as file:
 equal((login("2222"), login(code)), (7, 0))
 check(os.path.exists("/var/lib/keyhold/1000.json"), "purging does not throw away keys")
 print("ok     removal: only the code logs in")
+# the package of a device that wants the other backend
+android = ["keyhold-android-tee.socket", "keyhold-android-tee.service"]
+def states():
+    return run("systemctl", "is-active", *android, check=False).stdout.split()
+os.makedirs("/run/systemd/system/keyhold.service.d")
+with open("/run/systemd/system/keyhold.service.d/device.conf", "w") as file:
+    file.write(f"[Unit]\nWants={' '.join(android)}\nAfter={android[0]}\n")
 run("sh", "-c", "dpkg -i /out/keyhold_*.deb")
 equal((login("2222"), login(code)), (0, 0))
 print("ok     installed again")
+equal(states(), ["active", "active"], "the backend of the device")
+before = run("systemctl", "show", "-P", "MainPID", android[1]).stdout
+run("sh", "-c", "dpkg -i /out/keyhold_*.deb")
+equal(states(), ["active", "active"], "after an update")
+check(before != run("systemctl", "show", "-P", "MainPID", android[1]).stdout, "the backend is the old one after an update")
 run("apt-get", "remove", "-y", "keyhold")
+equal(states(), ["inactive", "inactive"], "after the removal")
+print("ok     backend of a device")
 run("passwd", "user", input="ordinary-1\nordinary-1\n")
 equal((login("ordinary-1"), login(code)), (0, 7))
 print("ok     removed, with an ordinary password")

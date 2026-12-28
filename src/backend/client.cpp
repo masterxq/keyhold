@@ -34,8 +34,12 @@ std::optional<Message> Client::call(Message &request)
         m_channel.close();
         return {};
     }
+    // the user waits for these before he sees anything
+    const bool quick = request.is(Type::Capabilities) || request.is(Type::Begin) || request.is(Type::CancelOperation)
+        || request.is(Type::AwaitFinger);
+    const int limit = m_hangs && *m_hangs ? 1000 : quick ? 3000 : m_timeoutMs;
     for (;;) {
-        auto reply = m_channel.receive(m_hangs && *m_hangs ? std::min(m_timeoutMs, 1000) : m_timeoutMs);
+        auto reply = m_channel.receive(std::min(m_timeoutMs, limit));
         if (m_hangs)
             *m_hangs = !reply;
         if (!reply)

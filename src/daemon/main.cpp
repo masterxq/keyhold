@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 using namespace keyhold;
@@ -78,6 +79,8 @@ int main(int argc, char **argv)
         config = Config::load();
     }
 
+    // texts of files and of the bus are UTF-8, whatever the environment says
+    setenv("LC_ALL", "C.UTF-8", 1);
     QCoreApplication app(argc, argv);
     const Fd signals(signalfd(-1, &stop, SFD_CLOEXEC));
     QSocketNotifier stopNotifier(signals.get(), QSocketNotifier::Read);

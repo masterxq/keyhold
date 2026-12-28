@@ -12,6 +12,7 @@ Worker::Worker(Settings settings, Account &account, QObject *parent)
 {
     settings.walletOpened = [this](uint32_t uid) {
         m_users.insert(uid);
+        copyWallet(uid);
         // kept before anyone hears of it
         keepSessions();
         QMetaObject::invokeMethod(this, [this, uid] {
@@ -43,8 +44,27 @@ void Worker::restoreSession(uint32_t uid, const std::string &name, Secret sessio
     post([this, uid, name, shared] {
         m_vault->restoreSession(uid, *shared);
         m_users.insert(uid);
+        copyWallet(uid);
         m_kept[uid] = {name, crypto::hash(*shared, 32)};
     });
+}
+
+void Worker::copyWallet(uint32_t uid)
+{
+    Secret password;
+    if (!m_vault->unlocked(uid) || !m_vault->walletPassword(uid, password).ok())
+        return;
+    const std::lock_guard lock(m_walletLock);
+    m_wallets[uid] = std::move(password);
+}
+
+std::optional<Secret> Worker::openWallet(uint32_t uid) const
+{
+    const std::lock_guard lock(m_walletLock);
+    const auto it = m_wallets.find(uid);
+    if (it == m_wallets.end())
+        return {};
+    return it->second.clone();
 }
 
 void Worker::keepSessions()

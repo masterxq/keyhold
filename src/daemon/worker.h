@@ -10,6 +10,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <set>
 
 namespace keyhold
@@ -42,6 +43,9 @@ public:
 
     /// What an earlier instance left with systemd under this name.
     void restoreSession(uint32_t uid, const std::string &name, Secret session);
+
+    /// The password of an open wallet, without a turn in the queue: a slow backend must not hold up the wallet.
+    std::optional<Secret> openWallet(uint32_t uid) const;
 
 Q_SIGNALS:
     void walletOpened(uint uid);
@@ -82,5 +86,8 @@ private:
     std::map<uint32_t, Kept> m_kept;
     std::set<uint32_t> m_users;
     unsigned m_serial = 0;
+    mutable std::mutex m_walletLock;
+    std::map<uint32_t, Secret> m_wallets;
+    void copyWallet(uint32_t uid);
 };
 }

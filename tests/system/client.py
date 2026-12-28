@@ -90,7 +90,9 @@ def call(number, interface, method, signature, arguments):
         try:
             reply, got = connection.call_with_unix_fd_list_finish(result)
         except GLib.Error as error:
-            out(id=number, error=Gio.DBusError.get_remote_error(error) or "local", message=error.message)
+            name = Gio.DBusError.get_remote_error(error) or "local"
+            Gio.DBusError.strip_remote_error(error)
+            out(id=number, error=name, message=error.message)
             return
         values = list(reply.unpack())
         if reply.get_type_string() == "(h)":

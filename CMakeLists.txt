@@ -63,6 +63,10 @@ add_executable(keyholdd src/daemon/main.cpp src/daemon/config.cpp src/daemon/ide
 target_link_libraries(keyholdd PRIVATE keyholdvault Qt6::DBus Threads::Threads)
 install(TARGETS keyholdd DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/keyhold)
 
+add_executable(keyholdctl src/ctl/main.cpp)
+target_link_libraries(keyholdctl PRIVATE keyholdstore Qt6::DBus)
+install(TARGETS keyholdctl DESTINATION ${CMAKE_INSTALL_BINDIR})
+
 set(PAM_MODULE_DIR "${CMAKE_INSTALL_LIBDIR}/security" CACHE STRING "Where PAM looks for its modules")
 add_library(pam_keyhold MODULE src/pam/pam_keyhold.c)
 set_target_properties(pam_keyhold PROPERTIES PREFIX "" C_VISIBILITY_PRESET default)

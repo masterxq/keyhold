@@ -77,7 +77,7 @@ def session_survives_a_restart(system):
             os.dup2(store[name], 60 + i)
             arguments.append(f"{3 + i}<&{60 + i}")
         script = f'exec env LISTEN_PID=$$ LISTEN_FDS={len(names)} LISTEN_FDNAMES={":".join(names)} /build/keyholdd ' + " ".join(arguments)
-        system.daemon = subprocess.Popen(["sh", "-c", script], env={**system.environment, "NOTIFY_SOCKET": path},
+        system.daemon = subprocess.Popen(["bash", "-c", script], env={**system.environment, "NOTIFY_SOCKET": path},
                                          pass_fds=[60 + i for i in range(len(names))], stdout=system.log, stderr=system.log)
         system.processes.append(system.daemon)
         system.wait_name(True)

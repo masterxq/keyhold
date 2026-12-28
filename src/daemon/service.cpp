@@ -444,6 +444,10 @@ void Service::walletPassword(const QDBusMessage &message)
 
 void Service::askWallet(uint32_t uid, const QDBusMessage &call)
 {
+    if (const auto open = m_worker.openWallet(uid)) {
+        replySecret(call, *open);
+        return;
+    }
     struct Password {
         Answer answer;
         std::shared_ptr<Secret> secret;

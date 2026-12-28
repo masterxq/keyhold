@@ -1,4 +1,4 @@
-# keyhold interfaces (draft 1)
+# keyhold interfaces (draft 2)
 
 Contract between the parts. Anything here can be challenged; it changes only after the change is agreed.
 
@@ -6,76 +6,140 @@ Contract between the parts. Anything here can be challenged; it changes only aft
 
 | Part | Runs as | Talks to |
 |---|---|---|
-| `keyhold` | root, no network, system service | all below |
-| backend (`software`, `simulator`, `android-tee`, ...) | own process | keyhold only, unix socket |
-| `pam_keyhold` | inside the PAM client (may be the user) | `/run/keyhold/unlock.sock` |
-| prompt agent | user session, drawn by the shell | keyhold, system bus |
-| ksecretd (patched) | user session | keyhold, system bus |
-| `keyholdctl` | user or root; `recover` works offline without the service | keyhold, or a copy of the store |
+| `keyholdd` | root, no network, read-only system, system service `keyhold.service` | all below |
+| `keyhold-account` | root, socket activated, the only part that may write `/etc`; checks and changes the account password through PAM | keyholdd only, unix socket |
+| backend (`software`, `simulator`, `android-tee`, ...) | own process | keyholdd only, unix socket |
+| `pam_keyhold.so` | inside the PAM client (may be the user) | `/run/keyhold/unlock.sock` |
+| prompt agent | user session, drawn by the shell | keyholdd, system bus |
+| ksecretd (patched) | user session | keyholdd, system bus |
+| `keyholdctl` | user or root; `recover` works offline without the service | keyholdd, or a copy of the store |
 
 The PIN and all secrets travel through file descriptors or the unlock socket, never as D-Bus arguments, command line,
-environment or log text.
+environment or log text. A descriptor handed to keyholdd is a pipe, socket or memfd that delivers the text and then end of
+file within 5 s, without a line break at the end. A descriptor handed out is a pipe holding the secret and then end of file.
 
-## Applications: `io.github.masterxq.Keyhold1` on the system bus
+System bus name `io.github.masterxq.Keyhold1`, object `/io/github/masterxq/Keyhold1`. Error names are
+`io.github.masterxq.Keyhold1.Error.<Name>`. Calls that wait for the user stay open as with polkit; clients use no timeout. A
+caller that leaves the bus cancels its requests.
 
-Calls stay open while the user decides, as with polkit; clients use no timeout. `cancellation_id` in the options cancels
-through `Cancel`. A caller that leaves the bus cancels its requests.
+## Applications: interface `io.github.masterxq.Keyhold1`
 
-| Call | Meaning |
+| Member | Meaning |
 |---|---|
-| `CreateKey(s name, s reason, a{sv} options) -> h` | new random 32-byte key, returned at once, so one approval is enough. Error if it exists. Option `recoverable` (b, default true) |
-| `GetKey(s name, s reason, a{sv} options) -> h` | never creates anything |
-| `DeleteKey(s name, a{sv} options)` | with approval |
-| `ListKeys() -> a(sa{sv})` | own keys only, no approval |
+| `CreateKey(s name, s reason, a{sv} options) -> h` | new random 32-byte key, returned at once, so one approval is enough. `Exists` if there is one. Options: `recoverable` (b, default true), `replace-lost` (b, default false: take the place of a key that is lost, never of a working one), `cancellation-id` (s) |
+| `GetKey(s name, s reason, a{sv} options) -> h` | never creates anything, always asks for a fresh approval. Option `cancellation-id` |
+| `DeleteKey(s name, a{sv} options)` | with approval. Option `cancellation-id` |
+| `ListKeys() -> a(sa{sv})` | own keys only, no approval: `type` (s, `secret`), `created` (x, seconds), `recoverable` (b), `lost` (b) |
 | `Cancel(s cancellation_id)` | |
-| property `Capabilities` (a{sv}) | PIN and finger, each `hardware`, `software` or `none`; `pin-set`; `recovery-set` |
-| signal `Locked` | the screen was locked: drop keys and plaintext |
+| property `Capabilities` (a{sv}) | `pin` and `finger` (s): `hardware`, `software` or `none`; `pin-set`, `recovery-set` (b); `version` (u). Read through `GetCapabilities() -> a{sv}`, as the answer depends on the caller's user |
+| signal `Locked()` | the screen was locked: drop keys and plaintext |
 
-Errors: `Exists`, `NotFound`, `KeyLost` (permanent), `Unavailable` (try later), `NotSetUp` (no PIN), `Cancelled` (user),
-`Denied` (not allowed: identity, not in the foreground), `Busy`.
+`name`: 1 to 64 characters of `a-z 0-9 . _ -`. `reason`: up to 200 characters, shown to the user as the application's words.
 
-Identity: keyhold determines the caller itself from the bus connection (process, executable, installed package). The
-executable and the desktop entry with name and icon belong to root. Keys are bound to that identity. Nothing the caller
-says about itself is used. The type of a key is stored, so that signing keys inside the hardware can follow.
+Errors: `Exists`, `NotFound`, `KeyLost` (permanent, only recovery helps), `Unavailable` (try later), `NotSetUp` (the account
+has no PIN), `Cancelled` (user, screen lock, `Cancel`), `Denied` (identity, not in the foreground), `Busy` (a prompt is open),
+`InvalidArgument`.
 
-## Prompt agent
+### Identity
 
-The shell registers an agent for its session, as with polkit. keyhold leads, the agent shows: application name and icon,
-reason, methods, state (waiting, not recognised, wrong PIN, locked out with remaining time, finger not possible and why).
-The agent reports PIN, cancel and whether the application is in the foreground. One prompt at a time.
+keyholdd determines the caller itself from the bus connection. Nothing the caller says about itself is used.
+
+- Process by pidfd. The file it runs (device and inode of `/proc/<pid>/exe`) is the file at the same path in the system, so a
+  private mount namespace cannot pass off another program under that path, and a sandboxed application still works.
+- The executable and every directory above it belong to root and are writable by root only.
+- A desktop entry in `/usr/share/applications` or `/usr/local/share/applications`, root-owned the same way, starts this
+  executable (`Exec`, or `X-Keyhold-Executable=<path>` when `Exec` is a wrapper). Its file name without `.desktop` is the
+  application id the keys are bound to; name and icon come from it. An update that moves the executable keeps the keys.
+- Interpreters (python, sh, node, java, ...) are refused: they would give every script the same identity.
+- An executable replaced by an update while the application runs stays valid, except in a mount namespace of its own: there
+  the path of a deleted file proves nothing, and the application has to be restarted.
+- Applications inside Flatpak are refused for now.
+
+## Prompt agent: interface `io.github.masterxq.Keyhold1.Agents`
+
+`RegisterAgent(o path)`, `UnregisterAgent()`, `SubmitPin(s prompt, h pin)`, `CancelPrompt(s prompt)`. Only the executables
+listed in the configuration (`Agents=`) may register, one agent per user; the last one wins. It implements
+`io.github.masterxq.Keyhold1.Agent`:
+
+| Member | Meaning |
+|---|---|
+| `Begin(s prompt, a{sv} details) -> b` | true: shown. false: the application is not in the foreground, it gets `Denied`. Details: `app-id`, `app-name`, `icon`, `pid` (u), `action` (`create`, `get`, `delete`), `key`, `reason`, `finger` (b), `finger-hint` (s, why not) |
+| `Update(s prompt, s state, a{sv} details)` | see states |
+| `End(s prompt, s result)` | `ok`, `cancelled`, `failed`; the prompt goes away |
+
+`finger-hint`: `none`, `first-pin` (after boot), `changed` (finger list changed, PIN needed once), `no-finger`, `sensor`.
+
+States: `waiting`, `checking`, `finger-not-recognised`, `finger-unavailable` (`finger-hint`), `pin-wrong`,
+`locked-out` (`seconds` u), `previous-pin` (open 1).
+
+When the application leaves the foreground the agent calls `CancelPrompt`. One prompt per user at a time.
 
 ## First unlock and wallet
 
-- `pam_keyhold` runs after the PIN was accepted by the existing check. It hands the PIN over and never changes the result
-  of the login. It returns within 1 s, also if keyhold hangs or is missing.
-- ksecretd asks keyhold for the wallet password. The call waits until the first unlock and then returns it. ksecretd asks
-  again after its own restart or one of keyhold; nothing has to be pushed.
-- The wallet password is random, stored wrapped by the PIN (Argon2id) and to the recovery public key.
+- `pam_keyhold` hands over the PIN after the existing check accepted it (auth), and, if open 1 is agreed, old and new PIN after a change through PAM
+  (password). It never changes the result and returns within 1 s, also if keyholdd hangs or is missing.
+- keyholdd does not believe the sender: a PIN from the unlock socket counts only after keyholdd checked it against the account
+  itself. It reaches the backend only after that, so no program of the user can use up tries of the hardware.
+- `io.github.masterxq.Keyhold1.Wallet`: `GetPassword() -> h`, only for the executables in `Wallets=`. The call waits until the
+  first unlock. ksecretd asks again after its own restart or one of keyholdd; nothing has to be pushed.
+- An account without a usable password never unlocks. Its wallet password is made at the first request, stored unwrapped in
+  the root-only store and answered at once. The first PIN wraps it and removes the unwrapped copy. Application keys answer
+  `NotSetUp` on such an account.
+- The wallet password is random printable text, stored wrapped by the PIN (Argon2id) and to the recovery public key.
 
-## Settings
+## Settings: interface `io.github.masterxq.Keyhold1.Settings`
 
-Change PIN (old, new: account password and backends together, all or nothing), create or replace the recovery key, restore
-with the recovery key. Same bus, separate interface.
+Every call checks a PIN itself, so any program of the user may call.
+
+| Member | Meaning |
+|---|---|
+| `GetStatus() -> a{sv}`, signal `StatusChanged()` | `pin-set`, `unlocked` (b); `recovery-set` (b), `recovery-created` (x); `problem` (s): empty, `previous-pin` (PIN changed elsewhere) or `lost` (offer recovery); `lost-keys` (a(ss) app id, key); `backend` (s) |
+| `ChangePin(h old, h new)` | account password, wallet and backend together, all or nothing. After a crash at any point everything opens with the PIN the account accepts, without a question |
+| `BeginRecovery(h pin) -> h` | a new code. The old one stays valid until the confirmation |
+| `ConfirmRecovery(u group, h text)` | group 0 to 3 typed back; stores it and ends the old one |
+| `CancelRecovery()` | |
+| `CheckCode(h code) -> b` | typing errors only |
+| `Restore(h code, h pin) -> a{sv}` | `wallet` (b), `restored` (u), `not-restored` (u) |
+| `UsePreviousPin(h previous, h pin)` | solves `previous-pin` |
+| `StartOver(h pin)` | gives up what is lost; the old store is kept beside the new one |
+
+Errors: those above and `WrongPin`, `LockedOut` (message: seconds), `BadCode` (typing error), `WrongCode`.
 
 ## Backend protocol
 
-Unix socket, root only, versioned messages. A proof (for example a hardware authentication token) never leaves the backend.
+Unix socket (`SOCK_SEQPACKET`), root only, versioned messages. One connection is one context: closing it cancels its
+operations. A proof (for example a hardware authentication token) never leaves the backend. Backends keep no state that
+belongs to keyholdd: the credential is the PIN enrolment (as the password handle of Gatekeeper) and stored by keyholdd, so
+that a PIN change becomes valid with one write.
 
 | Message | Meaning |
 |---|---|
-| capabilities | PIN and finger: hardware, software, none; limits |
-| enroll-pin(new, old?) | old PIN present: sealed blobs stay valid |
-| seal(method, secret) -> blob | method `pin` (persistent) or `finger` (valid until reboot or a changed finger list) |
-| begin(blob) -> operation | |
-| authorize-pin(operation, pin) | ok, wrong, locked out for n seconds |
+| capabilities | PIN and finger: hardware, software, none |
+| enroll-pin(new, credential?, old?) -> credential | with the old pair: blobs stay valid under both credentials. Without: a new identity |
+| seal(method, credential, secret) -> blob | needs no approval. Method `pin` (persistent) or `finger` (valid until reboot or a changed finger list) |
+| begin(blob) -> operation | errors: `lost` (blob will never open again), `changed` (finger list), `unavailable` |
+| authorize-pin(operation, credential, pin) | ok, wrong, locked out for n seconds |
 | await-finger(operation) | events: touched, not recognised, matched, unavailable |
 | finish(operation) -> secret | only once, only after a proof for this operation |
 | cancel(operation) | |
 
-All backends pass the same conformance suite.
+All backends pass the same conformance suite. The Android logic is one library over three small device interfaces (Keymaster,
+Gatekeeper, finger sensor). The simulator is that library over simulated devices; a real one adds only the transport.
+
+keyholdd seals one key-encryption key per user in the backend and keeps the application keys encrypted with it. So a first PIN
+prepares the finger for all applications with one operation. The key-encryption key is wiped right after each use. Keys that never leave the hardware will get their own blob each.
 
 ## Recovery
 
-Code: 16 characters in four groups, alphabet without look-alikes, one check character. Argon2id turns it into a key pair;
-only the public part is stored. Every recoverable secret is also sealed to it. The store format is documented, and
+Code: 16 characters in four groups, 32 character alphabet without I, L, O, U (accepted as 1, 1, 0 and refused), the last one
+a check character that finds every single wrong character and every swap. Argon2id turns it into a key pair; only the public
+part is stored. Every recoverable secret is also sealed to it. The store format is documented (`docs/store.md`), and
 `keyholdctl recover` needs only the code and a copy of the store.
+
+## Open, not decided yet
+
+1. **PIN changed outside of the settings** (`passwd`, root). Proposed: `pam_keyhold` also in the password stack; silent repair
+   while the wallet is open; the key-encryption key repairs itself when a finger opens it; the prompt state, the problem and
+   the call named `previous-pin` / `UsePreviousPin` only when nothing else works and the user needs the key right then.
+2. **Hardware gone for good.** Proposed: `Restore` puts the keys into the software backend if the configured one does not
+   answer, `Capabilities` then says `software`, and they move back at the next PIN once the hardware answers.

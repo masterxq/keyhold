@@ -331,6 +331,9 @@ msgstr "Die Anfrage wurde abgelehnt. Das Fenster muss vorne sein."
 msgid "Another app is asking right now. Try again in a moment."
 msgstr "Gerade fragt eine andere App. Versuche es gleich noch einmal."
 
+msgid "The note could not be saved."
+msgstr "Die Notiz konnte nicht gespeichert werden."
+
 msgid "The note cannot be read."
 msgstr "Die Notiz lässt sich nicht lesen."
 
@@ -366,6 +369,9 @@ msgstr "Deine neue Notiz schützen"
 
 msgid "Write something…"
 msgstr "Schreib etwas …"
+
+msgid "The note is saved."
+msgstr "Die Notiz ist gespeichert."
 
 msgid "Lock"
 msgstr "Sperren"

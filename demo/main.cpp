@@ -24,7 +24,8 @@ class Note : public QObject
     Q_OBJECT
     /// new: nothing stored; closed; open; lost: stored, and the key is gone
     Q_PROPERTY(QString state MEMBER m_state NOTIFY changed)
-    Q_PROPERTY(QString text MEMBER m_text NOTIFY changed)
+    /// as stored
+    Q_PROPERTY(QString text MEMBER m_text NOTIFY textChanged)
     Q_PROPERTY(QString error MEMBER m_error NOTIFY changed)
     Q_PROPERTY(bool waiting MEMBER m_waiting NOTIFY changed)
 
@@ -59,17 +60,25 @@ public:
         m_vault.createKey(u"note"_s, reason, replace, [this](Vault::Error error, const QByteArray &key) {
             if (error == Vault::None && key.size() == crypto_secretbox_KEYBYTES) {
                 m_text.clear();
-                store(key);
+                if (!store(key, m_text)) {
+                    m_error = u"NotSaved"_s;
+                }
             }
             finish(error, key);
         });
     }
 
-    Q_INVOKABLE void save(const QString &text)
+    // Whether it is stored; if not, the text is not taken over and error says so
+    Q_INVOKABLE bool save(const QString &text)
     {
-        m_text = text;
-        store(m_key);
+        const bool good = store(m_key, text);
+        if (good) {
+            m_text = text;
+            Q_EMIT textChanged();
+        }
+        m_error = good ? QString() : u"NotSaved"_s;
         Q_EMIT changed();
+        return good;
     }
 
     Q_INVOKABLE void close()
@@ -79,6 +88,7 @@ public:
         m_text.clear();
         m_error.clear();
         m_state = QFile::exists(m_path) ? u"closed"_s : u"new"_s;
+        Q_EMIT textChanged();
         Q_EMIT changed();
     }
 
@@ -89,6 +99,7 @@ public:
 
 Q_SIGNALS:
     void changed();
+    void textChanged();
 
 private:
     void begin()
@@ -104,6 +115,7 @@ private:
         if (error == Vault::None) {
             m_key = key;
             m_state = u"open"_s;
+            Q_EMIT textChanged();
         } else if (error == Vault::KeyLost || (error == Vault::NotFound && m_state == u"closed")) {
             // stored data and no key: never start anew without asking
             m_state = u"lost"_s;
@@ -113,9 +125,9 @@ private:
         Q_EMIT changed();
     }
 
-    void store(const QByteArray &key)
+    bool store(const QByteArray &key, const QString &text)
     {
-        const QByteArray plain = m_text.toUtf8();
+        const QByteArray plain = text.toUtf8();
         QByteArray sealed(crypto_secretbox_NONCEBYTES + crypto_secretbox_MACBYTES + plain.size(), 0);
         auto *out = reinterpret_cast<unsigned char *>(sealed.data());
         randombytes_buf(out, crypto_secretbox_NONCEBYTES);
@@ -123,9 +135,7 @@ private:
                               size_t(plain.size()), out, reinterpret_cast<const unsigned char *>(key.constData()));
         QDir().mkpath(QFileInfo(m_path).path());
         QSaveFile file(m_path);
-        if (!file.open(QIODevice::WriteOnly) || file.write(sealed) != sealed.size() || !file.commit()) {
-            m_error = u"Failed"_s;
-        }
+        return file.open(QIODevice::WriteOnly) && file.write(sealed) == sealed.size() && file.commit();
     }
 
     bool load(const QByteArray &key)

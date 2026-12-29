@@ -16,7 +16,8 @@ Kirigami.ApplicationWindow {
         NotSetUp: i18nd("keyhold", "Set a PIN and write down the recovery code first: Settings, Lock and Security."),
         Unavailable: i18nd("keyhold", "The note cannot be opened right now. Try again later."),
         Denied: i18nd("keyhold", "The request was refused. The window has to be in front."),
-        Busy: i18nd("keyhold", "Another app is asking right now. Try again in a moment.")
+        Busy: i18nd("keyhold", "Another app is asking right now. Try again in a moment."),
+        NotSaved: i18nd("keyhold", "The note could not be saved.")
     })[note.error] ?? (note.error === "" ? "" : i18nd("keyhold", "The note cannot be read."))
 
     pageStack.initialPage: Kirigami.Page {
@@ -60,6 +61,7 @@ Kirigami.ApplicationWindow {
         ColumnLayout {
             anchors.fill: parent
             visible: note.state === "open"
+            onVisibleChanged: message.saved = false
 
             QQC2.TextArea {
                 id: text
@@ -68,6 +70,15 @@ Kirigami.ApplicationWindow {
                 wrapMode: TextEdit.Wrap
                 text: note.text
                 placeholderText: i18nd("keyhold", "Write something…")
+                onTextChanged: message.saved = false
+            }
+            Kirigami.InlineMessage {
+                id: message
+                property bool saved: false
+                Layout.fillWidth: true
+                visible: saved || note.error !== ""
+                type: saved ? Kirigami.MessageType.Positive : Kirigami.MessageType.Error
+                text: saved ? i18nd("keyhold", "The note is saved.") : root.failure
             }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
@@ -77,7 +88,8 @@ Kirigami.ApplicationWindow {
                 }
                 QQC2.Button {
                     text: i18nd("keyhold", "Save")
-                    onClicked: note.save(text.text)
+                    enabled: text.text !== note.text || note.error !== ""
+                    onClicked: message.saved = note.save(text.text)
                 }
             }
         }

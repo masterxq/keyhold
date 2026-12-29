@@ -13,8 +13,9 @@ With a hardware backend nothing on the disk allows to check a guessed PIN. The s
 its root-only files can try PINs at his own speed.
 
 **The backend in use never changes by itself.** An account stays with the backend it was set up with, whatever the device or an
-update configures later. While that backend is silent, or gone, the code opens everything, and nothing moves elsewhere. Only
-root moves an account, on purpose, with `keyholdctl switch-backend`.
+update configures later. While that backend is silent, or gone, the code opens everything, and nothing moves elsewhere. An
+account moves on purpose only: by its user in the settings, off a security chip that does not work and back once it does (see
+Without the security chip), or by root with `keyholdctl switch-backend`.
 
 **An account is set up when its code was shown.** Before that keyhold changes nothing: the login is the one of the system, the
 wallet password lies unprotected in the root-only store and is answered at once, and applications get `NotSetUp`.
@@ -159,7 +160,7 @@ Every call with a PIN checks it, so any program of the user may call. Those mark
 
 | Member | Meaning |
 |---|---|
-| `GetStatus() -> a{sv}`, signal `StatusChanged()` | `set-up` (b); `can-set-up` (b): the account is not set up, and the default backend has shown that it can protect it (it kept something for a PIN and gave it back). While it is false nothing offers a set-up; `prepared` (b): the PIN for `BeginPreparedSetup` is known; `unlocked` (b); `recovery-created` (x); `problem` (s): empty, `lost` (the backend forgot, or the store is damaged; `Restore` ends it, whatever stays in `lost-keys`) or `hardware` (the PIN cannot be checked right now). Of an account that is not set up: `files` (files of the manufacturer are missing, `BackendFiles=`) or `hardware` (the backend does not work), and its PIN works as without keyhold; `new-pin` (b): the backend answers, so `Restore` can set a new PIN now; `code-known` (b): unlocked with the code within the last half hour, `Restore` takes an empty one; `lost-keys` (a(ss) application id, key); `backend` (s), the one in use; `default-backend` (s), the one for new set-ups |
+| `GetStatus() -> a{sv}`, signal `StatusChanged()` | `set-up` (b); `can-set-up` (b): the account is not set up, and the default backend has shown that it can protect it (it kept something for a PIN and gave it back). While it is false nothing offers a set-up; `prepared` (b): the PIN for `BeginPreparedSetup` is known; `unlocked` (b); `recovery-created` (x); `problem` (s): empty, `lost` (the backend forgot, or the store is damaged; `Restore` ends it, whatever stays in `lost-keys`) or `hardware` (the PIN cannot be checked right now). Of an account that is not set up: `files` (files of the manufacturer are missing, `BackendFiles=`) or `hardware` (the backend does not work), and its PIN works as without keyhold; `new-pin` (b): the backend answers, so `Restore` can set a new PIN now; `code-known` (b): unlocked with the code within the last half hour, `Restore` takes an empty one; `lost-keys` (a(ss) application id, key); `backend` (s), the one in use; `default-backend` (s), the one for new set-ups; `without-chip` (b): set up with `software` although the default is another one |
 | `BeginRecovery(h pin) -> h` | a new code. Before the set-up the PIN is the password of the account, or becomes the PIN if it has none. An account whose password field can never match (`!`, `*`) has no way in here: `WrongPin`. `Unsupported`: the login does not ask keyhold |
 | `BeginPreparedSetup() -> h` * | the same with the PIN of the last unlock, so that the page with the code does not ask |
 | `ConfirmRecovery(h code)` | this code was shown: it is valid now and the one before is not; an account is set up by this. Fine if it is valid already, so a page may repeat a call that got no answer. Without it nothing changed, a restart forgets the code, and the next `Begin...` makes another. `NotFound`: this code will never be valid, as another one took its place or the service started again; the page has to say so and to show a new one |
@@ -167,10 +168,31 @@ Every call with a PIN checks it, so any program of the user may call. Those mark
 | `CheckCode(h code) -> b` | typing errors only |
 | `ChangePin(h old, h new)` | one write, after which the old PIN opens nothing; `Unavailable` while the backend is silent |
 | `Restore(h code, h pin) -> a{sv}` | sets this PIN and brings back what was lost: `wallet` (b), `restored` (u), `not-restored` (u). An empty code * after an unlock with it. Always in the backend in use; `Unavailable` while that is silent (`new-pin` false) |
+| `TryBackend() -> b` * | tries the default backend now, as before a set-up |
+| `BeginWithoutChip(h pin) -> h` * | `BeginRecovery` for an account that is not set up, with the backend `software`. `ChipWorks` if the default one works |
+| `LeaveChip(h code, h pin) -> a{sv}` * | moves everything to the backend `software`, with the code and a new PIN. The code has to be typed, also after an unlock with it. `ChipWorks` as above, `Exists` if it is there already. Answers as `Restore` |
+| `ReturnToChip(h pin) -> a{sv}` * | moves everything to the default backend; the PIN stays. `Unavailable` while that does not work, `Exists` if it is there already |
 | `StartOver(h pin)` | gives up application keys that are lost |
 | `SwitchBackend(u uid, h text, h pin) -> a{sv}` | root only (`keyholdctl switch-backend`): moves the account to the default backend in one write. With the PIN, which stays, or with the code and a new PIN. Answers as `Restore`; `Exists` if it is there already |
 
-Errors: those above and `WrongPin`, `LockedOut` (message: seconds), `BadCode` (typing error), `WrongCode`, `Unsupported` (nothing was changed, see Login).
+Errors: those above and `WrongPin`, `LockedOut` (message: seconds), `BadCode` (typing error), `WrongCode`, `Unsupported` (nothing was changed, see Login),
+`ChipWorks` (nothing was changed: a security chip that works is not left).
+
+### Without the security chip
+
+A phone whose chip is broken, or whose files are lost, must not stay without protection for ever, or on the recovery code.
+So its user may choose the software backend, knowing that a copy of the disk is then enough to try PINs.
+
+- **The service decides whether it may be, not the page.** `BeginWithoutChip` and `LeaveChip` try the default backend at that
+  moment and refuse while it works, so nobody gets rid of the better protection by asking.
+- **The PIN or the code is the proof**, typed for this very step: the PIN before the set-up and on the way back, which both can be
+  checked then, and the code when the chip that knew the PIN is gone. It is not polkit, as this would ask for the PIN that nobody can check at
+  that moment, and not root, whose password the user of a phone does not have.
+- **A program of the user cannot do it by itself**: it knows neither PIN nor code, and only the programs in `Setups=` may
+  call. A login with the code a moment ago does not count here, other than for `Restore`.
+- **Nothing happens by itself**, neither after an update nor after a restart: a chip that works again is offered in the settings.
+- One write moves everything, as for a new PIN. A crash before it leaves the account on the chip, with the code as the way in.
+- The software backend knows no finger, so applications ask for the PIN. The finger on the lock screen is not a matter of keyhold.
 
 ## Backend protocol
 

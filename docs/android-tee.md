@@ -31,7 +31,8 @@ The package of the device also
 
 The files of the manufacturer are no part of any package; the one of the device may take them from the Android on the same
 device. Where they are missing, or the chip fails the trial keyholdd makes before the first set-up, nobody can be set up: the
-PIN works as without keyhold, no page asks for anything, and the settings say what is missing. An account that is set up then
+PIN works as without keyhold, and the settings and the first setup say what is missing and offer to try again or to go
+[without the chip](interfaces.md#without-the-security-chip). An account that is set up then
 has the recovery code; the journal of `keyhold-android-tee` says which part is not there. It never changes to the software
 backend by itself.
 

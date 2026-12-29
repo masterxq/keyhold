@@ -37,6 +37,10 @@ public:
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void beginRecovery(const QString &pin, const QJSValue &then);
     Q_INVOKABLE void beginPreparedSetup(const QJSValue &then);
+    Q_INVOKABLE void beginWithoutChip(const QString &pin, const QJSValue &then);
+    Q_INVOKABLE void leaveChip(const QString &code, const QString &pin, const QJSValue &then);
+    Q_INVOKABLE void returnToChip(const QString &pin, const QJSValue &then);
+    Q_INVOKABLE void tryBackend(const QJSValue &then);
     Q_INVOKABLE void confirmRecovery(const QString &code, const QJSValue &then);
     Q_INVOKABLE void cancelRecovery(const QString &code);
     Q_INVOKABLE void checkCode(const QString &code, const QJSValue &then);

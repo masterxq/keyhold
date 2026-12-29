@@ -127,7 +127,7 @@ int status()
     const QString used = status.value(u"backend"_s).toString();
     const QString usual = status.value(u"default-backend"_s).toString();
     printf("backend:        %s%s\n", qPrintable(used),
-           used == usual ? "" : qPrintable(u"; new set-ups use %1, root can move this one with switch-backend"_s.arg(usual)));
+           used == usual ? "" : qPrintable(u"; new set-ups use %1, the settings or root (switch-backend) can move this one"_s.arg(usual)));
     if (yes(u"set-up"_s)) {
         const time_t created = status.value(u"recovery-created"_s).toLongLong();
         char text[32];

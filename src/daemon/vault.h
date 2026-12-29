@@ -27,6 +27,7 @@ enum class Result {
     WrongCode,
     Denied, ///< not for this program
     Unsupported, ///< the login of the system does not ask keyhold
+    ChipWorks, ///< nobody leaves a security chip that works
 };
 
 struct Answer {
@@ -131,6 +132,7 @@ public:
         bool lost = false; ///< restore() helps; not said of single keys, see lostKeys
         bool silent = false; ///< the backend does not answer, or not to the PIN
         bool canSetUp = false; ///< it is not set up, and the default backend has shown that it can protect it
+        bool withoutChip = false; ///< set up with the software backend, though this device has another one
         bool noFiles = false; ///< it cannot be set up as files of the manufacturer are missing
         bool newPin = false; ///< restore() can set a PIN now
         bool codeKnown = false;
@@ -144,6 +146,8 @@ public:
     /// A new code, valid once confirmRecovery() says that this one was shown. The first one sets the account up.
     Answer beginRecovery(uint32_t uid, const Secret &pin, Secret &shownCode);
     Answer beginPreparedSetup(uint32_t uid, Secret &shownCode);
+    /// The first code with the software backend, for a device whose default one does not work. ChipWorks: it does.
+    Answer beginWithoutChip(uint32_t uid, const Secret &pin, Secret &shownCode);
     /// NotFound: another code took its place, or it was given up. Ok as well if it is valid already.
     Answer confirmRecovery(uint32_t uid, const Secret &shownCode);
     void cancelRecovery(uint32_t uid, const Secret &shownCode);
@@ -160,6 +164,12 @@ public:
     Answer restore(uint32_t uid, const Secret &typedCode, const Secret &pin, Restored &restored);
     /// Moves everything to the default backend, with the PIN, or with the code and a new PIN. Exists: it is there.
     Answer switchBackend(uint32_t uid, const Secret &text, const Secret &newPin, Restored &restored);
+    /// To the software backend with the code and a new PIN, only while the default one does not work.
+    Answer leaveChip(uint32_t uid, const Secret &typedCode, const Secret &pin, Restored &restored);
+    /// Back to the default backend with the PIN, which stays.
+    Answer returnToChip(uint32_t uid, const Secret &pin, Restored &restored);
+    /// Tries the default backend anew: files, and something protected and given back.
+    bool tryBackend();
     Answer startOver(uint32_t uid, const Secret &pin);
 
     // ---- across a restart of the service
@@ -204,7 +214,9 @@ private:
     std::optional<crypto::KeyPair> codeOf(const User &user, const Secret &text) const;
     /// Whether this is the code that waits for its confirmation.
     bool isDraft(uint32_t uid, const Secret &shownCode);
-    Answer draftRecovery(uint32_t uid, User &user, const Secret &pin, Secret &shownCode);
+    /// backend: for a set-up.
+    Answer draftRecovery(uint32_t uid, User &user, const std::string &backend, const Secret &pin, Secret &shownCode);
+    Answer beginWith(const std::string &backend, uint32_t uid, const Secret &pin, Secret &shownCode);
 
     Answer check(uint32_t uid, const User &user, const KeyRequest &request);
     Answer perform(uint32_t uid, User &user, const KeyRequest &request, const Secret &wrappingKey, Secret &key);

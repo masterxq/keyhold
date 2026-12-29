@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: keyhold\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 07:50+0100\n"
+"POT-Creation-Date: 2026-12-29 07:55+0100\n"
 "Language: de\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -33,6 +33,33 @@ msgstr "Die PIN braucht mindestens %d Zeichen."
 
 msgid "The PIN cannot be changed right now."
 msgstr "Die PIN kann gerade nicht geändert werden."
+
+msgid "Checking the security chip…"
+msgstr "Sicherheitschip wird geprüft…"
+
+msgid "Try Again"
+msgstr "Noch einmal versuchen"
+
+msgid "Protect Without Security Chip…"
+msgstr "Ohne Sicherheitschip schützen…"
+
+msgid "Weaker, but independent of the chip."
+msgstr "Schwächer, aber unabhängig vom Chip."
+
+msgid "Use Security Chip…"
+msgstr "Sicherheitschip verwenden…"
+
+msgid "The chip of this phone works and protects better."
+msgstr "Der Chip dieses Telefons funktioniert und schützt besser."
+
+msgid "Without the security chip only your PIN protects your passwords and the keys of your apps."
+msgstr "Ohne Sicherheitschip schützt nur deine PIN deine Passwörter und die Schlüssel deiner Apps."
+
+msgid "The chip lets nobody try many PINs. Without it, whoever reads out the storage of this phone can try all PINs on a PC and then has everything. A long PIN or a password makes that harder."
+msgstr "Der Chip lässt niemanden viele PINs ausprobieren. Ohne ihn kann jeder, der den Speicher dieses Telefons ausliest, an einem PC alle PINs durchprobieren und hat dann alles. Eine lange PIN oder ein Passwort macht das schwerer."
+
+msgid "Apps then always ask for the PIN instead of a fingerprint. Unlocking the phone with a fingerprint is not changed by this."
+msgstr "Apps fragen dann immer nach der PIN statt nach dem Fingerabdruck. Am Entsperren des Telefons mit dem Fingerabdruck ändert das nichts."
 
 msgid "Recovery code"
 msgstr "Wiederherstellungscode"
@@ -157,6 +184,12 @@ msgstr "Löschen"
 msgid "Unlock"
 msgstr "Entsperren"
 
+msgid "Protect Without Security Chip"
+msgstr "Ohne Sicherheitschip schützen"
+
+msgid "Use Security Chip"
+msgstr "Sicherheitschip verwenden"
+
 msgid "Change PIN"
 msgstr "PIN ändern"
 
@@ -178,6 +211,12 @@ msgstr "Neuer Wiederherstellungscode"
 msgid "The PIN cannot be changed right now because the security chip does not answer. Try again later."
 msgstr "Die PIN kann gerade nicht geändert werden, weil der Sicherheitschip nicht antwortet. Versuche es später noch einmal."
 
+msgid "Enter the recovery code you wrote down and choose a new PIN. Your passwords and the keys of your apps stay."
+msgstr "Gib den Wiederherstellungscode ein, den du aufgeschrieben hast, und wähle eine neue PIN. Deine Passwörter und die Schlüssel deiner Apps bleiben erhalten."
+
+msgid "After this the security chip protects your PIN again. Your passwords and the keys of your apps stay. Confirm with your PIN."
+msgstr "Danach schützt wieder der Sicherheitschip deine PIN. Deine Passwörter und die Schlüssel deiner Apps bleiben erhalten. Bestätige mit deiner PIN."
+
 msgid "The recovery code brings back your passwords and the keys of your apps. Set a new PIN with it."
 msgstr "Der Wiederherstellungscode bringt deine Passwörter und die Schlüssel deiner Apps zurück. Lege dabei eine neue PIN fest."
 
@@ -189,6 +228,9 @@ msgstr "Gib zweimal die PIN ein, mit der du dein Telefon entsperrst. Wenn du noc
 
 msgid "The old code is no longer valid after this. Confirm with your PIN."
 msgstr "Der alte Code gilt danach nicht mehr. Bestätige mit deiner PIN."
+
+msgid "Continue Without Chip"
+msgstr "Ohne Chip fortfahren"
 
 msgid "Next"
 msgstr "Weiter"
@@ -214,11 +256,8 @@ msgstr "Verlorene Schlüssel entfernen …"
 msgid "The security chip does not answer. Until it does, the recovery code unlocks your phone."
 msgstr "Der Sicherheitschip antwortet nicht. Bis er wieder geht, entsperrt der Wiederherstellungscode dein Telefon."
 
-msgid "Your PIN works as before. More protection is not possible yet because files for the security chip are missing. The phone looks for them in its Android each time it starts. If Android was removed, connect the phone to a PC and choose Repair in the installer. Your data stays."
-msgstr "Deine PIN gilt wie bisher. Mehr Schutz geht noch nicht, weil Dateien für den Sicherheitschip fehlen. Das Telefon sucht sie bei jedem Start in seinem Android. Wurde Android gelöscht, schließ das Telefon an einen PC an und wähle im Installer „Repair“. Deine Daten bleiben."
-
-msgid "Your PIN works as before. More protection is not possible right now because the security chip does not work. Restart the phone and look here again."
-msgstr "Deine PIN gilt wie bisher. Mehr Schutz geht gerade nicht, weil der Sicherheitschip nicht funktioniert. Starte das Telefon neu und sieh hier noch einmal nach."
+msgid "Protected without the security chip: only your PIN protects your passwords, and apps ask for it instead of a fingerprint."
+msgstr "Geschützt ohne Sicherheitschip: Nur deine PIN schützt deine Passwörter, und Apps fragen nach ihr statt nach dem Fingerabdruck."
 
 msgid "Your PIN protects your passwords, and you get a recovery code."
 msgstr "Deine PIN schützt deine Passwörter, und du bekommst einen Wiederherstellungscode."
@@ -264,6 +303,12 @@ msgstr "Der eben gezeigte Code gilt nicht. Gib deine PIN ein, dann bekommst du e
 msgid "The code shown before is not valid. Write this one down instead."
 msgstr "Der eben gezeigte Code gilt nicht. Schreib stattdessen diesen auf."
 
+msgid "Your PIN works as before. More protection is not possible yet because files for the security chip are missing. The phone looks for them in its Android each time it starts. If Android was removed, connect the phone to a PC and choose Repair in the installer. Your data stays."
+msgstr "Deine PIN gilt wie bisher. Mehr Schutz geht noch nicht, weil Dateien für den Sicherheitschip fehlen. Das Telefon sucht sie bei jedem Start in seinem Android. Wurde Android gelöscht, schließ das Telefon an einen PC an und wähle im Installer „Repair“. Deine Daten bleiben."
+
+msgid "Your PIN works as before. More protection is not possible right now because the security chip does not work. Restart the phone and look here again."
+msgstr "Deine PIN gilt wie bisher. Mehr Schutz geht gerade nicht, weil der Sicherheitschip nicht funktioniert. Starte das Telefon neu und sieh hier noch einmal nach."
+
 msgid "Too many attempts. Try again in %1."
 msgstr "Zu viele Versuche. Versuche es in %1 noch einmal."
 
@@ -278,6 +323,9 @@ msgstr "Das geht gerade nicht, weil der Sicherheitschip nicht antwortet. Versuch
 
 msgid "Nothing was changed, and your PIN works as before. The protection cannot be set up because the login of this phone was changed by hand."
 msgstr "Es wurde nichts geändert, deine PIN gilt wie bisher. Der Schutz lässt sich nicht einrichten, weil die Anmeldung dieses Telefons von Hand angepasst wurde."
+
+msgid "Nothing was changed. The security chip works again, go back and look once more."
+msgstr "Es wurde nichts geändert. Der Sicherheitschip funktioniert wieder, geh zurück und sieh noch einmal nach."
 
 msgid "There is no recovery code yet."
 msgstr "Es gibt noch keinen Wiederherstellungscode."
@@ -354,9 +402,6 @@ msgstr "Eine Notiz, die nur du öffnen kannst"
 
 msgid "Your note is still there, but it cannot be opened. With your recovery code you can bring the key back in the settings."
 msgstr "Deine Notiz ist noch da, lässt sich aber nicht öffnen. Mit deinem Wiederherstellungscode holst du den Schlüssel in den Einstellungen zurück."
-
-msgid "Try Again"
-msgstr "Noch einmal versuchen"
 
 msgid "Open"
 msgstr "Öffnen"

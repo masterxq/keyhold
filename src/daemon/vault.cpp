@@ -27,6 +27,7 @@ constexpr time_t DraftSeconds = 60 * 60; ///< a code that is shown may wait this
 constexpr time_t CodeKnownSeconds = 30 * 60; ///< after a login with the code
 constexpr size_t AppKeySize = 32;
 constexpr size_t MaxPin = 512;
+const std::string Software = "software"; ///< the backend that needs no hardware
 constexpr uint32_t Nobody = 0x03fffffe; ///< account for the trial of a backend; the highest ones a TEE has places for
 
 Answer answerOf(const backend::Outcome &outcome)
@@ -675,6 +676,7 @@ Vault::Status Vault::status(uint32_t uid)
     status.unlocked = unlocked(uid) || (load != Load::Damaged && !status.setUp);
     if (user.wrap) {
         status.backend = user.wrap->backend;
+        status.withoutChip = status.backend == Software && status.backend != status.defaultBackend;
         probe(uid);
     }
     status.lost = load == Load::Damaged || (status.setUp && (!user.wrap || session.wrapLost));
@@ -696,7 +698,7 @@ Vault::Status Vault::status(uint32_t uid)
     return status;
 }
 
-Answer Vault::draftRecovery(uint32_t uid, User &user, const Secret &pin, Secret &shownCode)
+Answer Vault::draftRecovery(uint32_t uid, User &user, const std::string &backend, const Secret &pin, Secret &shownCode)
 {
     Session::Draft draft;
     if (!user.setUp() && m_settings.loginAsks && !m_settings.loginAsks())
@@ -712,9 +714,9 @@ Answer Vault::draftRecovery(uint32_t uid, User &user, const Secret &pin, Secret 
     } else {
         // the draft of another page ends even if this fails: the new enrolment takes the place of its own
         sessionOf(uid).draft.reset();
-        if (!backendWorks())
+        if (backend == m_settings.backend && !backendWorks())
             return {Result::Unavailable};
-        if (const Answer answer = newWrap(uid, user, m_settings.backend, pin, draft.wrappingKey); !answer.ok())
+        if (const Answer answer = newWrap(uid, user, backend, pin, draft.wrappingKey); !answer.ok())
             return answer;
         draft.wrap = user.wrap;
     }
@@ -735,6 +737,29 @@ Answer Vault::draftRecovery(uint32_t uid, User &user, const Secret &pin, Secret 
 
 Answer Vault::beginRecovery(uint32_t uid, const Secret &pin, Secret &shownCode)
 {
+    return beginWith(m_settings.backend, uid, pin, shownCode);
+}
+
+bool Vault::tryBackend()
+{
+    m_backendProven = false;
+    return !(m_settings.backendFiles && !m_settings.backendFiles()) && backendWorks();
+}
+
+Answer Vault::beginWithoutChip(uint32_t uid, const Secret &pin, Secret &shownCode)
+{
+    User user;
+    if (m_directory.load(uid, user) == Load::Damaged)
+        return {Result::Unavailable};
+    if (user.setUp())
+        return {Result::Exists};
+    if (m_settings.backend == Software || tryBackend())
+        return {Result::ChipWorks};
+    return beginWith(Software, uid, pin, shownCode);
+}
+
+Answer Vault::beginWith(const std::string &backend, uint32_t uid, const Secret &pin, Secret &shownCode)
+{
     User user;
     if (m_directory.load(uid, user) == Load::Damaged)
         return {Result::Unavailable};
@@ -750,7 +775,7 @@ Answer Vault::beginRecovery(uint32_t uid, const Secret &pin, Secret &shownCode)
                 return answer;
         }
     }
-    return draftRecovery(uid, user, pin, shownCode);
+    return draftRecovery(uid, user, backend, pin, shownCode);
 }
 
 Answer Vault::beginPreparedSetup(uint32_t uid, Secret &shownCode)
@@ -768,7 +793,7 @@ Answer Vault::beginPreparedSetup(uint32_t uid, Secret &shownCode)
         sessionOf(uid).setupPin = {};
         return answer;
     }
-    return draftRecovery(uid, user, pin, shownCode);
+    return draftRecovery(uid, user, m_settings.backend, pin, shownCode);
 }
 
 bool Vault::isDraft(uint32_t uid, const Secret &shownCode)
@@ -1007,6 +1032,34 @@ Answer Vault::switchBackend(uint32_t uid, const Secret &text, const Secret &newP
     openWallet(uid, user, wrappingKey);
     sealFinger(uid, user, wrappingKey);
     return {};
+}
+
+Answer Vault::leaveChip(uint32_t uid, const Secret &typedCode, const Secret &pin, Restored &restored)
+{
+    restored = {};
+    User user;
+    // a damaged store is replaced with the code, as restore() does it
+    if (m_directory.load(uid, user) != Load::Damaged) {
+        if (!user.setUp())
+            return {Result::NotSetUp};
+        if (user.wrap && user.wrap->backend == Software)
+            return {Result::Exists};
+    }
+    if (typedCode.empty()) // also after a login with it: this is for the user alone to decide
+        return {Result::BadCode};
+    if (m_settings.backend == Software || tryBackend())
+        return {Result::ChipWorks};
+    return restoreIn(Software, uid, typedCode, pin, restored);
+}
+
+Answer Vault::returnToChip(uint32_t uid, const Secret &pin, Restored &restored)
+{
+    restored = {};
+    if (!usablePin(pin))
+        return {Result::WrongPin};
+    if (!tryBackend())
+        return {Result::Unavailable};
+    return switchBackend(uid, pin, {}, restored);
 }
 
 Answer Vault::startOver(uint32_t uid, const Secret &pin)

@@ -14,6 +14,17 @@ QtObject {
     readonly property string askAgain: words.i18nd("keyhold", "The code shown before is not valid. Enter your PIN to get a new one.")
     readonly property string replaced: words.i18nd("keyhold", "The code shown before is not valid. Write this one down instead.")
 
+    // why the PIN of an account that is not set up cannot be protected by the chip; empty: it can
+    function noChip(problem: string): string {
+        switch (problem) {
+        case "files":
+            return words.i18nd("keyhold", "Your PIN works as before. More protection is not possible yet because files for the security chip are missing. The phone looks for them in its Android each time it starts. If Android was removed, connect the phone to a PC and choose Repair in the installer. Your data stays.");
+        case "hardware":
+            return words.i18nd("keyhold", "Your PIN works as before. More protection is not possible right now because the security chip does not work. Restart the phone and look here again.");
+        }
+        return "";
+    }
+
     function error(result: var): string {
         switch (result.error) {
         case "":
@@ -32,6 +43,8 @@ QtObject {
             return words.i18nd("keyhold", "This does not work right now because the security chip does not answer. Try again later.");
         case "Unsupported":
             return words.i18nd("keyhold", "Nothing was changed, and your PIN works as before. The protection cannot be set up because the login of this phone was changed by hand.");
+        case "ChipWorks":
+            return words.i18nd("keyhold", "Nothing was changed. The security chip works again, go back and look once more.");
         case "NotSetUp":
             return words.i18nd("keyhold", "There is no recovery code yet.");
         }

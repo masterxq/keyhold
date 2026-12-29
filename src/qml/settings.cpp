@@ -162,6 +162,26 @@ void Settings::beginPreparedSetup(const QJSValue &then)
     send(u"BeginPreparedSetup"_s, {}, then);
 }
 
+void Settings::beginWithoutChip(const QString &pin, const QJSValue &then)
+{
+    send(u"BeginWithoutChip"_s, {QVariant::fromValue(service::give(pin))}, then);
+}
+
+void Settings::leaveChip(const QString &code, const QString &pin, const QJSValue &then)
+{
+    send(u"LeaveChip"_s, {QVariant::fromValue(service::give(code)), QVariant::fromValue(service::give(pin))}, then);
+}
+
+void Settings::returnToChip(const QString &pin, const QJSValue &then)
+{
+    send(u"ReturnToChip"_s, {QVariant::fromValue(service::give(pin))}, then);
+}
+
+void Settings::tryBackend(const QJSValue &then)
+{
+    send(u"TryBackend"_s, {}, then);
+}
+
 void Settings::confirmRecovery(const QString &code, const QJSValue &then)
 {
     send(u"ConfirmRecovery"_s, {QVariant::fromValue(service::give(code))}, then);

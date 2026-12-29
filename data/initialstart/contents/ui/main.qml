@@ -11,7 +11,10 @@ import io.github.masterxq.keyhold as Keyhold
 InitialStartModule {
     id: root
 
-    property string stage: "pin" // pin, repeat, code, done; none: not on this phone
+    // pin, repeat, code, done; none: not on this phone. While the security chip does not work: chip, which says so and may be
+    // left with the button for the next page, and warning, before a PIN without it
+    property string stage: "pin"
+    property bool withoutChip: false
     property string pin
     property string code
     property string error
@@ -22,6 +25,7 @@ InitialStartModule {
         : stage === "pin" ? i18nd("keyhold", "Set PIN")
         : stage === "repeat" ? i18nd("keyhold", "Repeat PIN")
         : stage === "code" ? i18nd("keyhold", "Write Down This Code")
+        : stage === "warning" ? i18nd("keyhold", "Protect Without Security Chip")
         : i18nd("keyhold", "PIN")
     available: false
     nextEnabled: !settings.busy && (stage === "pin" || stage === "repeat" ? field.text.length >= 4 : true)
@@ -31,6 +35,12 @@ InitialStartModule {
     function next(): bool {
         error = "";
         switch (stage) {
+        case "warning":
+            withoutChip = true;
+            existing = !!settings.status["prepared"];
+            stage = "pin";
+            keyboard.openFor(field);
+            return true;
         case "pin":
             pin = field.text;
             if (existing) {
@@ -58,6 +68,13 @@ InitialStartModule {
     }
 
     function back(): bool {
+        if (stage === "warning" || stage === "pin" && withoutChip) {
+            withoutChip = false;
+            stage = "chip";
+            error = "";
+            field.clear();
+            return true;
+        }
         if (stage === "repeat" || stage === "code" && !settings.status["prepared"]) {
             if (code !== "") {
                 settings.cancelRecovery(code);
@@ -71,7 +88,7 @@ InitialStartModule {
     }
 
     function begin(): void {
-        settings.beginRecovery(pin, result => {
+        const then = result => {
             if (result.error === "WrongPin") {
                 existing = true;
                 stage = "pin";
@@ -81,7 +98,12 @@ InitialStartModule {
                 shown(result);
             }
             field.clear();
-        });
+        };
+        if (withoutChip) {
+            settings.beginWithoutChip(pin, then);
+        } else {
+            settings.beginRecovery(pin, then);
+        }
         pin = "";
     }
 
@@ -93,19 +115,26 @@ InitialStartModule {
             stage = "code";
         } else if (result.error === "Unsupported") {
             stage = "none";
+        } else if (result.error === "ChipWorks") {
+            withoutChip = false;
+            stage = "pin";
         }
     }
 
     readonly property Keyhold.Settings settings: Keyhold.Settings {
         property bool asked: false // once: every answer changes the status, a refusal too
         onStatusChanged: {
-            // not at all on a phone that cannot protect the PIN (now); a page that is open stays
-            if (!ready || status["set-up"] || !status["can-set-up"]) {
+            if (!ready || status["set-up"]) {
                 return;
+            }
+            if (root.stage === "pin" && !root.withoutChip && !status["can-set-up"]) {
+                root.stage = "chip";
+            } else if (root.stage === "chip" && status["can-set-up"]) {
+                root.stage = "pin";
             }
             root.available = true;
             // the wizard may be there before the first unlock, which is where keyhold sees the PIN
-            if (status["prepared"] && root.stage === "pin" && !busy && !asked) {
+            if (status["prepared"] && root.stage === "pin" && !root.withoutChip && !busy && !asked) {
                 asked = root.existing = true;
                 beginPreparedSetup(result => root.shown(result));
             }
@@ -129,16 +158,31 @@ InitialStartModule {
             width: content.width
             spacing: Kirigami.Units.gridUnit
 
+            Keyhold.ChipWarning {
+                Layout.fillWidth: true
+                visible: root.stage === "warning"
+            }
             QQC2.Label {
                 Layout.fillWidth: true
                 Layout.leftMargin: Kirigami.Units.gridUnit
                 Layout.rightMargin: Kirigami.Units.gridUnit
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
-                visible: root.stage !== "code"
-                text: root.stage === "pin" && !root.existing ? i18nd("keyhold", "The PIN unlocks your phone. It also protects your saved passwords.")
+                visible: root.stage !== "code" && root.stage !== "warning"
+                text: root.stage === "chip" ? Keyhold.Texts.noChip(root.settings.status["problem"] ?? "")
+                    : root.stage === "pin" && !root.existing ? i18nd("keyhold", "The PIN unlocks your phone. It also protects your saved passwords.")
                     : root.stage === "repeat" ? i18nd("keyhold", "Enter the same PIN once more.")
                     : root.stage === "done" ? i18nd("keyhold", "The PIN is set, and the recovery code is written down.") : ""
+            }
+
+            Keyhold.ChipButtons {
+                Layout.fillWidth: true
+                maximumWidth: content.width - Kirigami.Units.gridUnit * 2
+                visible: root.stage === "chip"
+                settings: root.settings
+                works: false
+                onRetry: root.settings.tryBackend(() => root.settings.refresh())
+                onLeave: root.stage = "warning"
             }
 
             FormCard.FormCard {

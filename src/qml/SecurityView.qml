@@ -18,6 +18,20 @@ ColumnLayout {
     readonly property bool isSetUp: !!settings.status["set-up"]
     readonly property bool canSetUp: !!settings.status["can-set-up"]
     readonly property string problem: settings.status["problem"] ?? ""
+    readonly property Settings service: settings
+    readonly property bool withoutChip: !!settings.status["without-chip"]
+    // undefined: not known yet, or no question
+    property var chipWorks: undefined
+    readonly property bool asksForChip: isSetUp && (withoutChip || problem !== "")
+    onAsksForChipChanged: if (asksForChip) look()
+
+    function look(): void {
+        settings.tryBackend(result => {
+            chipWorks = result.error === "" ? result.value : undefined;
+            settings.refresh();
+        });
+    }
+
     readonly property bool lost: settings.status["problem"] === "lost"
     readonly property string lostNames: settings.lostApplications.map(application => application.name).join(", ")
 
@@ -61,12 +75,26 @@ ColumnLayout {
         text: i18nd("keyhold", "The security chip does not answer. Until it does, the recovery code unlocks your phone.")
     }
     Message {
-        visible: !root.isSetUp && root.problem === "files"
-        text: i18nd("keyhold", "Your PIN works as before. More protection is not possible yet because files for the security chip are missing. The phone looks for them in its Android each time it starts. If Android was removed, connect the phone to a PC and choose Repair in the installer. Your data stays.")
+        visible: !root.isSetUp && text !== ""
+        text: root.isSetUp ? "" : Texts.noChip(root.problem)
     }
     Message {
-        visible: !root.isSetUp && root.problem === "hardware"
-        text: i18nd("keyhold", "Your PIN works as before. More protection is not possible right now because the security chip does not work. Restart the phone and look here again.")
+        visible: root.withoutChip && !root.lost
+        text: i18nd("keyhold", "Protected without the security chip: only your PIN protects your passwords, and apps ask for it instead of a fingerprint.")
+    }
+
+    ChipButtons {
+        Layout.topMargin: Kirigami.Units.gridUnit
+        Layout.fillWidth: true
+        settings: root.service
+        // of an account that is set up GetStatus does not say whether the chip itself is broken
+        works: root.isSetUp ? root.chipWorks : root.canSetUp || root.problem === ""
+        mayLeave: !root.withoutChip
+        mayReturn: root.withoutChip && !root.lost
+        visible: settings.ready && (root.withoutChip || (root.isSetUp ? root.problem !== "" && works === false : !works))
+        onRetry: root.look()
+        onLeave: root.openPage(root.isSetUp ? "restore" : "new-code")
+        onReturnToChip: root.openPage("restore")
     }
 
     FormCard.FormCard {

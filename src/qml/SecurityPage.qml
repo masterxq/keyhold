@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
+import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 
@@ -10,10 +11,41 @@ ColumnLayout {
     property string page
     property string code
 
+    // What this page is for: page, unless the security chip does not work or is not in use. Then new-code is without-chip,
+    // the first set-up without it, and restore is leave-chip or return-to-chip. Decided once, when the status is there.
+    property string flow
+    readonly property bool warning: !understood && (flow === "without-chip" || flow === "leave-chip")
+    property bool understood: false
+
+    function decide(): void {
+        const status = client.status;
+        if (page === "new-code") {
+            flow = status["set-up"] || status["can-set-up"] ? page : "without-chip";
+        } else if (page !== "restore" || !status["set-up"]) {
+            flow = page;
+        } else if (!client.trying) {
+            client.trying = true;
+            client.tryBackend(result => {
+                const works = result.error !== "" || result.value;
+                flow = !works && !status["without-chip"] ? "leave-chip"
+                    : works && status["without-chip"] && status["problem"] !== "lost" ? "return-to-chip" : page;
+            });
+        }
+    }
+
     readonly property bool first: client.ready && !client.status["set-up"]
     // unlocked with the code a moment ago
     readonly property bool codeKnown: !!client.status["code-known"]
     readonly property string title: {
+        if (code === "") {
+            switch (flow) {
+            case "without-chip":
+            case "leave-chip":
+                return i18nd("keyhold", "Protect Without Security Chip");
+            case "return-to-chip":
+                return i18nd("keyhold", "Use Security Chip");
+            }
+        }
         switch (page) {
         case "change-pin":
             return i18nd("keyhold", "Change PIN");
@@ -42,7 +74,13 @@ ColumnLayout {
                 root.done();
             }
         };
-        switch (page) {
+        switch (flow) {
+        case "without-chip":
+            return client.beginWithoutChip(form.pin, then);
+        case "leave-chip":
+            return client.leaveChip(form.code, form.pin, then);
+        case "return-to-chip":
+            return client.returnToChip(form.old, then);
         case "change-pin":
             return client.changePin(form.old, form.pin, result => {
                 if (result.error === "Unavailable") {
@@ -63,9 +101,13 @@ ColumnLayout {
 
     Settings {
         id: client
+        property bool trying: false
         property bool asked: false // once: every answer changes the status, a refusal too
         onStatusChanged: {
-            if (root.page === "new-code" && status["prepared"] && status["can-set-up"] && root.code === "" && !busy && !asked) {
+            if (ready && root.flow === "") {
+                root.decide();
+            }
+            if (root.flow === "new-code" && status["prepared"] && status["can-set-up"] && root.code === "" && !busy && !asked) {
                 asked = true;
                 beginPreparedSetup(result => {
                     if (result.error === "") {
@@ -77,18 +119,34 @@ ColumnLayout {
     }
     Component.onDestruction: if (code !== "") client.cancelRecovery(code)
 
+    ChipWarning {
+        Layout.topMargin: Kirigami.Units.gridUnit
+        Layout.fillWidth: true
+        visible: root.warning
+    }
+    QQC2.BusyIndicator {
+        Layout.topMargin: Kirigami.Units.gridUnit * 2
+        Layout.alignment: Qt.AlignHCenter
+        visible: root.flow === ""
+        running: visible
+    }
+
     NewPinForm {
         id: form
         Layout.topMargin: Kirigami.Units.gridUnit
         Layout.fillWidth: true
-        visible: root.code === ""
+        visible: root.code === "" && root.flow !== "" && !root.warning
         settings: client
-        askCode: root.page === "restore" && !root.codeKnown
-        askOld: root.page === "change-pin" || root.page === "start-over" || root.page === "new-code" && !root.first
+        askCode: root.flow === "restore" && !root.codeKnown || root.flow === "leave-chip"
+        askOld: root.page === "change-pin" || root.flow === "return-to-chip" || root.page === "start-over" || root.page === "new-code" && !root.first
         // nobody can tell whether an account that was never set up has a PIN; a new one is typed twice
-        askNew: root.page === "change-pin" || root.page === "restore" || root.first
+        askNew: root.page === "change-pin" || root.flow === "restore" || root.flow === "leave-chip" || root.first
         introduction: {
-            switch (root.page) {
+            switch (root.flow) {
+            case "leave-chip":
+                return i18nd("keyhold", "Enter the recovery code you wrote down and choose a new PIN. Your passwords and the keys of your apps stay.");
+            case "return-to-chip":
+                return i18nd("keyhold", "After this the security chip protects your PIN again. Your passwords and the keys of your apps stay. Confirm with your PIN.");
             case "change-pin":
                 return "";
             case "restore":
@@ -100,6 +158,7 @@ ColumnLayout {
                 : i18nd("keyhold", "The old code is no longer valid after this. Confirm with your PIN.");
         }
         onAccepted: root.send()
+        onVisibleChanged: if (visible) focusFirst()
         Component.onCompleted: if (visible) focusFirst()
     }
 
@@ -127,8 +186,12 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.leftMargin: Kirigami.Units.gridUnit
         Layout.rightMargin: Kirigami.Units.gridUnit
-        mainEnabled: !client.busy && (root.code !== "" || form.complete)
+        visible: root.flow !== ""
+        mainEnabled: !client.busy && (root.code !== "" || root.warning || form.complete)
         mainText: root.code !== "" ? i18nd("keyhold", "Done")
+            : root.warning ? i18nd("keyhold", "Continue Without Chip")
+            : root.flow === "leave-chip" ? i18nd("keyhold", "Save PIN")
+            : root.flow === "return-to-chip" ? i18nd("keyhold", "Use Security Chip")
             : root.page === "change-pin" ? i18nd("keyhold", "Change PIN")
             : root.page === "restore" ? i18nd("keyhold", "Restore")
             : root.page === "start-over" ? i18nd("keyhold", "Remove Lost Keys")
@@ -136,6 +199,10 @@ ColumnLayout {
         otherText: root.code !== "" ? "" : i18nd("keyhold", "Cancel")
         onOtherClicked: root.done()
         onMainClicked: {
+            if (root.warning) {
+                root.understood = true;
+                return;
+            }
             if (root.code === "") {
                 root.send();
                 return;

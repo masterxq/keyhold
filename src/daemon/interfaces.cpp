@@ -189,6 +189,7 @@ QVariantMap SettingsAdaptor::GetStatus(const QDBusMessage &message)
                 service->reply(call, {QVariantMap{{u"set-up"_s, status.setUp},
                                                   {u"prepared"_s, status.prepared},
                                                   {u"can-set-up"_s, status.canSetUp},
+                                                  {u"without-chip"_s, status.withoutChip},
                                                   {u"unlocked"_s, status.unlocked},
                                                   {u"code-known"_s, status.codeKnown},
                                                   {u"recovery-created"_s, qlonglong(status.recoveryCreated)},
@@ -243,6 +244,75 @@ QDBusUnixFileDescriptor SettingsAdaptor::BeginPreparedSetup(const QDBusMessage &
         [service = m_service](const WithSecret &result, const QDBusMessage &call) {
             service->replySecret(call, *result.secret);
         });
+    return {};
+}
+
+QDBusUnixFileDescriptor SettingsAdaptor::BeginWithoutChip(const QDBusUnixFileDescriptor &pin, const QDBusMessage &message)
+{
+    work(
+        message, {pin},
+        [](Vault &vault, Setter who, const std::vector<Secret> &secrets) {
+            WithSecret result{{Result::Denied}, std::make_shared<Secret>()};
+            if (who.trusted)
+                result.answer = vault.beginWithoutChip(who.uid, secrets[0], *result.secret);
+            return result;
+        },
+        [service = m_service](const WithSecret &result, const QDBusMessage &call) {
+            service->replySecret(call, *result.secret);
+        });
+    return {};
+}
+
+QVariantMap SettingsAdaptor::LeaveChip(const QDBusUnixFileDescriptor &code, const QDBusUnixFileDescriptor &pin,
+                                       const QDBusMessage &message)
+{
+    work(
+        message, {code, pin},
+        [](Vault &vault, Setter who, const std::vector<Secret> &secrets) {
+            WithRestored result{{Result::Denied}, {}};
+            if (who.trusted)
+                result.answer = vault.leaveChip(who.uid, secrets[0], secrets[1], result.restored);
+            return result;
+        },
+        [service = m_service](const WithRestored &result, const QDBusMessage &call) {
+            service->reply(call, {describe(result.restored)});
+        });
+    return {};
+}
+
+QVariantMap SettingsAdaptor::ReturnToChip(const QDBusUnixFileDescriptor &pin, const QDBusMessage &message)
+{
+    work(
+        message, {pin},
+        [](Vault &vault, Setter who, const std::vector<Secret> &secrets) {
+            WithRestored result{{Result::Denied}, {}};
+            if (who.trusted)
+                result.answer = vault.returnToChip(who.uid, secrets[0], result.restored);
+            return result;
+        },
+        [service = m_service](const WithRestored &result, const QDBusMessage &call) {
+            service->reply(call, {describe(result.restored)});
+        });
+    return {};
+}
+
+bool SettingsAdaptor::TryBackend(const QDBusMessage &message)
+{
+    m_service->identify(message, [service = m_service](const Caller &caller, const QDBusMessage &call) {
+        // it keeps the chip busy for a moment
+        if (!service->maySetUp(caller)) {
+            service->fail(call, {Result::Denied});
+            return;
+        }
+        service->worker().run(
+            service,
+            [](Vault &vault) {
+                return Answer{vault.tryBackend() ? Result::Ok : Result::Unavailable};
+            },
+            [service, call](const Answer &answer) {
+                service->reply(call, {answer.ok()});
+            });
+    });
     return {};
 }
 

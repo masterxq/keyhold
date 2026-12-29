@@ -1361,6 +1361,127 @@ TEST(crash_while_the_backend_is_switched)
         {"store-write", "store-saved", "backend-enrolled", "backend-retired"});
 }
 
+TEST(protection_without_the_chip)
+{
+    Bench bench;
+    const std::string wallet = bench.wallet();
+    Secret shown;
+    Vault::Restored restored;
+    // never while the chip works
+    CHECK(bench.vault->tryBackend());
+    CHECK(bench.vault->beginWithoutChip(Uid, pin("1111"), shown).result == Result::ChipWorks && shown.empty());
+    CHECK(!fs::exists(bench.work / "state/accounts/1000"));
+    // also if it was broken a moment ago
+    bench.control("tee off");
+    CHECK(!bench.vault->tryBackend() && !bench.vault->status(Uid).canSetUp);
+    bench.control("ok");
+    CHECK(bench.vault->beginWithoutChip(Uid, pin("1111"), shown).result == Result::ChipWorks);
+
+    bench.control("tee off");
+    CHECK(bench.vault->beginWithoutChip(Uid, pin("9999"), shown).result == Result::WrongPin);
+    CHECK(bench.vault->beginWithoutChip(Uid, pin("1111"), shown).ok());
+    CHECK(!bench.vault->status(Uid).setUp);
+    CHECK(bench.vault->confirmRecovery(Uid, shown).ok());
+    const std::string code(shown.text());
+    CHECK(bench.vault->status(Uid).withoutChip && !bench.vault->status(Uid).silent && bench.unlock("1111") == Result::Ok);
+    const std::string key = bench.create("1111");
+    CHECK(bench.wallet() == wallet && bench.unlock("9999") == Result::WrongPin);
+    CHECK(bench.vault->beginWithoutChip(Uid, pin("1111"), shown).result == Result::Exists);
+    CHECK(bench.vault->leaveChip(Uid, pin(code), pin("1111"), restored).result == Result::Exists);
+    CHECK(bench.vault->returnToChip(Uid, pin("1111"), restored).result == Result::Unavailable);
+
+    // the chip is back: nothing moves by itself, whatever the user does
+    bench.control("ok");
+    bench.restart();
+    CHECK(bench.unlock("1111") == Result::Ok && bench.vault->tryBackend());
+    CHECK(bench.vault->changePin(Uid, pin("1111"), pin("2222")).ok());
+    CHECK(bench.vault->restore(Uid, pin(code), pin("1111"), restored).ok());
+    CHECK(bench.vault->status(Uid).withoutChip);
+    CHECK(bench.vault->returnToChip(Uid, {}, restored).result == Result::WrongPin);
+    CHECK(bench.vault->returnToChip(Uid, pin("9999"), restored).result == Result::WrongPin);
+    CHECK(bench.vault->returnToChip(Uid, pin("1111"), restored).ok() && restored.keys == 1 && restored.wallet);
+    CHECK(!bench.vault->status(Uid).withoutChip && bench.vault->status(Uid).backend == "simulator");
+    CHECK(bench.vault->returnToChip(Uid, pin("1111"), restored).result == Result::Exists);
+    bench.restart();
+    CHECK(bench.unlock("1111") == Result::Ok && bench.get("1111") == key && bench.wallet() == wallet);
+    CHECK(bench.letsIn(code));
+}
+
+TEST(the_chip_dies_later)
+{
+    Bench bench;
+    const std::string code = bench.code("1111");
+    const std::string key = bench.create("1111");
+    const std::string wallet = bench.wallet();
+    Vault::Restored restored;
+    CHECK(bench.vault->leaveChip(Uid, pin(code), pin("2222"), restored).result == Result::ChipWorks);
+    CHECK(bench.vault->leaveChip(Uid, {}, pin("2222"), restored).result == Result::BadCode);
+    bench.control("tee off");
+    bench.restart();
+    CHECK(bench.unlock("1111") == Result::Unavailable && bench.letsIn(code));
+    // the login with the code is not enough
+    CHECK(bench.vault->leaveChip(Uid, {}, pin("2222"), restored).result == Result::BadCode);
+    CHECK(bench.vault->leaveChip(Uid, pin("1111"), pin("2222"), restored).result == Result::BadCode);
+    CHECK(bench.vault->leaveChip(Uid, pin("0123-4567-89AB"), pin("2222"), restored).result != Result::Ok);
+    CHECK(bench.vault->status(Uid).backend == "simulator");
+    CHECK(bench.vault->leaveChip(Uid, pin(code), pin("2222"), restored).ok() && restored.keys == 1 && restored.wallet && !restored.missing);
+    CHECK(bench.vault->status(Uid).withoutChip && !bench.vault->codeNeeded(Uid));
+    bench.restart();
+    CHECK(bench.unlock("2222") == Result::Ok && bench.unlock("1111") == Result::WrongPin);
+    CHECK(bench.get("2222") == key && bench.wallet() == wallet && bench.letsIn(code));
+    // the old chip comes back with the enrolment of the old PIN: it opens nothing, and there is a way back
+    bench.control("ok");
+    bench.restart();
+    CHECK(bench.vault->status(Uid).withoutChip && bench.unlock("1111") == Result::WrongPin && bench.unlock("2222") == Result::Ok);
+    CHECK(bench.vault->returnToChip(Uid, pin("2222"), restored).ok());
+    bench.restart();
+    CHECK(bench.unlock("2222") == Result::Ok && bench.get("2222") == key && bench.wallet() == wallet && bench.letsIn(code));
+}
+
+TEST(crash_while_the_chip_is_left)
+{
+    std::string key;
+    std::string code;
+    std::string wallet;
+    for (const bool back : {false, true}) {
+        atEveryPoint(
+            [&](Bench &bench) {
+                code = bench.code("1111");
+                key = bench.create("1111");
+                wallet = bench.wallet();
+                bench.control("tee off");
+                Vault::Restored restored;
+                if (back) {
+                    CHECK(bench.vault->leaveChip(Uid, pin(code), pin("2222"), restored).ok());
+                    bench.control("ok");
+                }
+                bench.restart();
+            },
+            [&](Bench &bench) {
+                Vault::Restored restored;
+                if (back)
+                    bench.vault->returnToChip(Uid, pin("2222"), restored);
+                else
+                    bench.vault->leaveChip(Uid, pin(code), pin("2222"), restored);
+            },
+            [&](Bench &bench, const std::string &) {
+                bench.restart();
+                const bool chip = !bench.vault->status(Uid).withoutChip;
+                CHECK(bench.letsIn(code));
+                CHECK(bench.wallet() == wallet);
+                Vault::Restored restored;
+                if (back) {
+                    CHECK(bench.letsIn("2222") && bench.get("2222") == key);
+                } else if (chip) {
+                    // the code is the way in as before, and the switch can be done again
+                    CHECK(bench.vault->leaveChip(Uid, pin(code), pin("2222"), restored).ok() && !restored.missing);
+                }
+                CHECK(bench.unlock("2222") == Result::Ok && bench.get("2222") == key && bench.wallet() == wallet);
+            },
+            {"store-write", "store-saved"});
+    }
+}
+
 int main(int argc, char **argv)
 {
     if (!initSecrets())

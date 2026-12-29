@@ -466,6 +466,43 @@ def another_backend(system):
         shutil.rmtree("/usr/lib/keyhold/conf.d")
 
 
+def protection_without_the_chip(system):
+    """Only while the chip does not work, only for the programs of the settings, and with the code typed each time."""
+    stranger, agent, _, password, key = ready(system)
+    settings = system.client("/usr/bin/testsettings")
+    for method, secrets in (("BeginWithoutChip", [PIN]), ("LeaveChip", [system.code, "2222"]), ("ReturnToChip", [PIN]), ("TryBackend", [])):
+        equal(error(stranger.setting(method, *secrets)), "Denied", method)
+    reply = settings.setting("TryBackend")
+    equal(reply.get("result"), [True], reply)
+    equal(error(settings.setting("LeaveChip", system.code, "2222")), "ChipWorks")
+    system.control("tee off")
+    system.restart()
+    equal(settings.setting("TryBackend")["result"], [False])
+    equal((system.login()[0], system.login(system.code)[0]), (7, 0))
+    equal(error(settings.setting("LeaveChip", "", "2222")), "BadCode")
+    equal(error(stranger.setting("LeaveChip", system.code, "2222")), "Denied")
+    equal(settings.setting("LeaveChip", system.code, "2222")["result"][0], {"wallet": True, "restored": 1, "not-restored": 0})
+    status = settings.status()
+    equal((status["without-chip"], status["backend"], status["problem"]), (True, "software", ""))
+    equal(error(settings.setting("ReturnToChip", "2222")), "Unavailable")
+
+    def key_now():
+        agent = system.agent()
+        value = get(agent, system.client(), "2222")
+        agent.close()
+        return value
+    agent.close()
+    equal((system.login("2222")[0], system.login()[0], key_now(), wallet(system)), (0, 7, key, password))
+    # the chip is back, and nothing moves by itself
+    system.control("ok")
+    system.restart()
+    equal((system.login("2222")[0], settings.status()["without-chip"]), (0, True))
+    equal(error(settings.setting("ReturnToChip", "9999")), "WrongPin")
+    equal(settings.setting("ReturnToChip", "2222")["result"][0], {"wallet": True, "restored": 1, "not-restored": 0})
+    equal((settings.status()["without-chip"], settings.status()["backend"]), (False, "simulator"))
+    equal((system.login("2222")[0], key_now(), wallet(system)), (0, key, password))
+
+
 def offline_tool(system):
     _, _, _, password, key = ready(system)
     code = system.code
@@ -532,4 +569,4 @@ def start_over(system):
 
 main([status, set_up_without_asking_for_the_pin, files_of_the_manufacturer, the_pin_is_nowhere, pin_change, guessing_through_the_settings, locked_account, two_pages_with_a_code,
       number_of_a_deleted_user, login_that_does_not_ask_keyhold,
-      crash_while_the_code_is_made, crash_during_a_pin_change, recovery, forgotten_pin, another_backend, offline_tool, command_line, start_over], sys.argv[1:])
+      crash_while_the_code_is_made, crash_during_a_pin_change, recovery, forgotten_pin, another_backend, protection_without_the_chip, offline_tool, command_line, start_over], sys.argv[1:])

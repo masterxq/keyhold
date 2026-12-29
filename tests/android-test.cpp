@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The two sockets of the backend android-tee (docs/android-tee.md), with a scripted other side.
+// The three sockets of the backend android-tee (docs/android-tee.md), with a scripted other side.
 #include "check.h"
 #include "finger.h"
 #include "gatekeeper.h"
+#include "keymastersocket.h"
 
 #include <poll.h>
 #include <sys/socket.h>
@@ -195,6 +196,68 @@ TEST(gatekeeper_answers)
     }
     answer = packet(0);
     CHECK(gatekeeper.remove(7)); // on a new connection
+}
+
+TEST(keymaster_answers)
+{
+    std::string answer, asked;
+    OtherSide peer([&](const std::string &request) {
+        asked = request;
+        return answer.empty() ? std::vector<std::string>{} : std::vector{answer};
+    });
+    SocketKeymaster keymaster(peer.path);
+    const std::string blob(427, 'b');
+    answer = packet(0);
+    CHECK(keymaster.hardware() && asked == std::string("\1\0\0\0", 4));
+
+    Import import;
+    import.key = Secret(View(Bytes(32, 'k')));
+    import.secureUserId = 0x0102030405060708;
+    import.authType = AuthType::Fingerprint;
+    Bytes made;
+    answer = packet(0, 427);
+    CHECK(keymaster.importKey(import, made) == KmError::Ok && made.size() == 427);
+    CHECK(asked == std::string("\2\0\0\0\2\0\0\0\10\7\6\5\4\3\2\1", 16) + std::string(32, 'k'));
+    answer = packet(0);
+    CHECK(keymaster.importKey(import, made) == KmError::NoAnswer);
+
+    answer = packet(0, 427);
+    CHECK(keymaster.upgradeKey(view(blob), made) == KmError::Ok && asked == std::string("\3\0\0\0", 4) + blob);
+
+    uint64_t operation = 0;
+    answer = packet(0, 8);
+    CHECK(keymaster.beginDecrypt(view(blob), Bytes(12, 'n'), operation) == KmError::Ok && operation == 0x6868686868686868);
+    CHECK(asked == std::string("\4\0\0\0", 4) + std::string(12, 'n') + blob);
+    for (const std::string &bad : {packet(0, 7), packet(0) + std::string(8, '\0')}) {
+        answer = bad;
+        CHECK(keymaster.beginDecrypt(view(blob), Bytes(12, 'n'), operation) == KmError::NoAnswer);
+    }
+
+    Secret plain;
+    answer = packet(0, 32);
+    CHECK(keymaster.finish(0x0102030405060708, Bytes(48, 'c'), Bytes(69, 't'), plain) == KmError::Ok && plain.size() == 32);
+    CHECK(asked == std::string("\5\0\0\0\10\7\6\5\4\3\2\1", 12) + std::string(69, 't') + std::string(48, 'c'));
+    answer = packet(0);
+    CHECK(keymaster.finish(1, Bytes(48, 'c'), Bytes(68, 't'), plain) == KmError::KeyUserNotAuthenticated);
+    CHECK(asked == std::string("\6\0\0\0\1\0\0\0\0\0\0\0", 12));
+
+    // what it says about a key goes through, on the same connection
+    for (const KmError error : {KmError::InvalidKeyBlob, KmError::KeyRequiresUpgrade, KmError::TooManyOperations, KmError::NoAnswer}) {
+        answer = packet(int32_t(error));
+        CHECK(keymaster.beginDecrypt(view(blob), Bytes(12, 'n'), operation) == error);
+        CHECK(peer.guests == 1);
+    }
+    // hung up, too short, too long: nothing about the key
+    for (const std::string &bad : {std::string(), std::string("ab"), packet(0, 9000)}) {
+        answer = bad;
+        CHECK(keymaster.beginDecrypt(view(blob), Bytes(12, 'n'), operation) == KmError::NoAnswer);
+        CHECK(!keymaster.hardware());
+    }
+    answer = packet(0);
+    CHECK(keymaster.hardware()); // on a new connection
+    SocketKeymaster nobody("/nonexistent/socket");
+    CHECK(!nobody.hardware());
+    nobody.abort(1);
 }
 
 int main(int argc, char **argv)

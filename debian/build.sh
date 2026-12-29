@@ -1,7 +1,7 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-3.0-or-later
 #
-# debian/build.sh [OUT]: build the Debian package of the committed HEAD in a
+# debian/build.sh [OUT]: build the Debian packages of the committed HEAD in a
 # throwaway debian:forky container for this machine's architecture, into OUT
 # (default ../keyhold-deb). The arm64 package comes from GitHub Actions, which
 # runs this on an arm64 machine; ARCH=arm64 on another machine emulates arm64
@@ -53,7 +53,7 @@ apt-get build-dep -y --arch-only --no-install-recommends ./ >> /tmp/apt.log 2>&1
 export DEB_BUILD_OPTIONS="nocheck noautodbgsym parallel=$(nproc)"
 dpkg-buildpackage --build=source,any -us -uc > /b/build.log 2>&1 || { cp /b/build.log /out/failed_build.log; tail -80 /b/build.log; exit 1; }
 cd /b
-cp keyhold_$V*.deb keyhold_$V.dsc keyhold_$V.tar.* keyhold_$V*.buildinfo /out/
+cp ./*_$V*.deb keyhold_$V.dsc keyhold_$V.tar.* keyhold_$V*.buildinfo /out/
 cp build.log /out/keyhold_${V}_build.log'
 
 cd "$OUT"
@@ -66,8 +66,13 @@ for file in libexec/keyhold/keyholdd libexec/keyhold/keyhold-account libexec/key
 done
 grep -q '/security/pam_keyhold.so$' "$W/contents" || fail "$deb: no pam_keyhold.so"
 # test builds stay at home
-! grep -q simulator "$W/contents" || fail "$deb: contains the simulator"
-sha256sum -- keyhold_"$V"* > SHA256SUMS."$V"
+if grep -q simulator "$W/contents"; then fail "$deb: contains the simulator"; fi
+[ -f "keyhold-demo_${V}_$ARCH.deb" ] || fail "no keyhold-demo"
+qml=qml6-module-io-github-masterxq-keyhold_${V}_$ARCH.deb
+[ -f "$qml" ] || fail "no $qml"
+dpkg-deb -c "$qml" > "$W/contents-qml"
+grep -q '/io/github/masterxq/keyhold/qmldir$' "$W/contents-qml" || fail "$qml: no QML module"
+sha256sum -- *_"$V"* > SHA256SUMS."$V"
 cp SHA256SUMS."$V" SHA256SUMS
 echo "version=$V" > VERSION
 cat SHA256SUMS

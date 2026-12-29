@@ -34,6 +34,8 @@ ColumnLayout {
     }
 
     readonly property bool first: client.ready && !client.status["set-up"]
+    // the first PIN of all; typed twice
+    readonly property bool choosing: first && !client.status["has-pin"]
     // unlocked with the code a moment ago
     readonly property bool codeKnown: !!client.status["code-known"]
     readonly property string title: {
@@ -76,7 +78,7 @@ ColumnLayout {
         };
         switch (flow) {
         case "without-chip":
-            return client.beginWithoutChip(form.pin, then);
+            return client.beginWithoutChip(choosing ? form.pin : form.old, then);
         case "leave-chip":
             return client.leaveChip(form.code, form.pin, then);
         case "return-to-chip":
@@ -94,7 +96,7 @@ ColumnLayout {
         case "start-over":
             return client.startOver(form.old, then);
         }
-        client.beginRecovery(first ? form.pin : form.old, then);
+        client.beginRecovery(choosing ? form.pin : form.old, then);
     }
 
     spacing: Kirigami.Units.gridUnit
@@ -138,9 +140,9 @@ ColumnLayout {
         visible: root.code === "" && root.flow !== "" && !root.warning
         settings: client
         askCode: root.flow === "restore" && !root.codeKnown || root.flow === "leave-chip"
-        askOld: root.page === "change-pin" || root.flow === "return-to-chip" || root.page === "start-over" || root.page === "new-code" && !root.first
-        // nobody can tell whether an account that was never set up has a PIN; a new one is typed twice
-        askNew: root.page === "change-pin" || root.flow === "restore" || root.flow === "leave-chip" || root.first
+        askOld: root.page === "change-pin" || root.flow === "return-to-chip" || root.page === "start-over" || root.page === "new-code" && !root.choosing
+        oldText: root.first ? i18nd("keyhold", "PIN") : i18nd("keyhold", "Current PIN")
+        askNew: root.page === "change-pin" || root.flow === "restore" || root.flow === "leave-chip" || root.page === "new-code" && root.choosing
         introduction: {
             switch (root.flow) {
             case "leave-chip":
@@ -154,7 +156,8 @@ ColumnLayout {
             case "start-over":
                 return i18nd("keyhold", "The apps can start again after this. What they had protected stays lost. Confirm with your PIN.");
             }
-            return root.first ? i18nd("keyhold", "Enter the PIN you unlock your phone with, twice. If you have none yet, choose one.")
+            return root.choosing ? i18nd("keyhold", "The PIN unlocks your phone. It also protects your saved passwords.")
+                : root.first ? i18nd("keyhold", "Enter the PIN you unlock your phone with.")
                 : i18nd("keyhold", "The old code is no longer valid after this. Confirm with your PIN.");
         }
         onAccepted: root.send()

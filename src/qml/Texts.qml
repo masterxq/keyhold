@@ -25,6 +25,15 @@ QtObject {
         return "";
     }
 
+    // the same for the first setup, which is not shown again and may go on without a choice
+    function noChipYet(problem: string, hasPin: bool): string {
+        return (problem === "files" ? words.i18nd("keyhold", "More protection is not possible yet because files for the security chip are missing.")
+                : words.i18nd("keyhold", "More protection is not possible right now because the security chip does not work.")) + "\n\n"
+            + (hasPin ? words.i18nd("keyhold", "You can go on with Next. Your PIN then works as before.")
+                : words.i18nd("keyhold", "You can go on with Next. The phone then has no PIN.")) + " "
+            + words.i18nd("keyhold", "You find this again in the settings under Lock and Security.");
+    }
+
     function error(result: var): string {
         switch (result.error) {
         case "":

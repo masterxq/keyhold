@@ -9,6 +9,7 @@ from recovery import BOTH, NEW, code_on_screen, next_until, no_code_on_screen, p
 from setup import CRASH_FILE, SETTINGS
 from vault import GET, create
 
+ONE = re.compile("^PIN$")
 FILES = "/run/files-of-the-manufacturer"
 
 
@@ -79,10 +80,13 @@ def missing(bench):
     shows(p, "chip-dead")
     picture(p, "SET-6-silent")
     without_chip(p, "CHIP-1")
-    p.field(p.words("new-pin"), 5)
+    p.field(ONE, 5)
+    expect(len(password_fields(p)) == 1, "the PIN the phone has is asked for once", password_fields(p))
     picture(p, "CHIP-2")
-    p.type_into(p.words("new-pin"), PIN)
-    p.type_into(p.words("again"), PIN)
+    p.type_into(ONE, "9999")
+    p.tap_button(p.words("do-create"))
+    shows(p, "wrong")
+    p.type_into(ONE, "\b" * 4 + PIN)
     p.tap_button(p.words("do-create"))
     code = code_on_screen(p)
     p.tap_button(p.words("next"))
@@ -114,7 +118,7 @@ def wizard(bench):
     p.tap_button(p.words("next"))
     wait_until(lambda: password_fields(p), 5, 0.1, "then it asks for a PIN")
     for _ in range(2):
-        p.type_into(re.compile("^PIN$"), NEW)
+        p.type_into(ONE, NEW)
         p.tap_button(p.words("next"))
         time.sleep(1)
     code = code_on_screen(p)
@@ -123,6 +127,26 @@ def wizard(bench):
     expect(p.status()["without-chip"] and p.account_accepts(code), "without the chip, and with the code", p.status())
     p.lock()
     p.unlock(NEW)
+
+
+@case("F22-wizard-next", "The first setup goes on without a choice: the PIN works as before, and nothing is set up",
+      needs="ui", seconds=90, languages=BOTH)
+def wizard_next(bench):
+    p = bench.phone(set_up=False, session=False)
+    p.hardware("tee off")
+    start_wizard(p)
+    p.unlock()
+    next_until(p, lambda: p.says(p.words("leave-chip"), 0), "the first setup never says that the chip does not work")
+    shows(p, "go-on")
+    time.sleep(0.7)
+    p.screenshot("SETUP-5")
+    p.expect_fits()
+    p.tap_button(p.words("next"))
+    time.sleep(1.5)
+    not_offered(p, "leave-chip")
+    expect(not p.status()["set-up"] and p.account_accepts(PIN), "nothing has changed", p.status())
+    p.lock()
+    p.unlock()
 
 
 @case("F22-dies", "The chip dies later: the code unlocks, and with it and a new PIN everything goes on without the chip; and back once it works",

@@ -14,6 +14,7 @@ ColumnLayout {
     property bool askCode: false
     property bool askOld: false
     property bool askNew: true
+    property string oldText: i18nd("keyhold", "Current PIN")
     property string introduction
     property string error
 
@@ -98,7 +99,7 @@ ColumnLayout {
                 id: oldField
                 visible: root.askOld
                 enabled: !root.settings.busy
-                placeholderText: i18nd("keyhold", "Current PIN")
+                placeholderText: root.oldText
                 onAccepted: root.next()
             }
             PinField {

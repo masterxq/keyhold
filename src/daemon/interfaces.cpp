@@ -189,6 +189,7 @@ QVariantMap SettingsAdaptor::GetStatus(const QDBusMessage &message)
                 service->reply(call, {QVariantMap{{u"set-up"_s, status.setUp},
                                                   {u"prepared"_s, status.prepared},
                                                   {u"can-set-up"_s, status.canSetUp},
+                                                  {u"has-pin"_s, status.hasPin},
                                                   {u"without-chip"_s, status.withoutChip},
                                                   {u"unlocked"_s, status.unlocked},
                                                   {u"code-known"_s, status.codeKnown},

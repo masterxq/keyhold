@@ -21,7 +21,8 @@ FormCard.FormCard {
     FormCard.FormButtonDelegate {
         visible: root.works !== true
         icon.name: "view-refresh-symbolic"
-        text: root.settings.busy ? i18nd("keyhold", "Checking the security chip…") : i18nd("keyhold", "Try Again")
+        text: root.settings.busy ? i18nd("keyhold", "Checking the security chip…") : root.mayLeave ? i18nd("keyhold", "Try Again")
+            : i18nd("keyhold", "Check Security Chip Again")
         onClicked: root.retry()
     }
     FormCard.FormDelegateSeparator {

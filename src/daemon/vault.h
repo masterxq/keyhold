@@ -132,6 +132,7 @@ public:
         bool lost = false; ///< restore() helps; not said of single keys, see lostKeys
         bool silent = false; ///< the backend does not answer, or not to the PIN
         bool canSetUp = false; ///< it is not set up, and the default backend has shown that it can protect it
+        bool hasPin = true; ///< false: it is not set up, and its login needs no password
         bool withoutChip = false; ///< set up with the software backend, though this device has another one
         bool noFiles = false; ///< it cannot be set up as files of the manufacturer are missing
         bool newPin = false; ///< restore() can set a PIN now

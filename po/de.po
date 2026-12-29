@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: keyhold\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 07:55+0100\n"
+"POT-Creation-Date: 2026-12-29 08:38+0100\n"
 "Language: de\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -39,6 +39,9 @@ msgstr "Sicherheitschip wird geprüft…"
 
 msgid "Try Again"
 msgstr "Erneut versuchen"
+
+msgid "Check Security Chip Again"
+msgstr "Sicherheitschip erneut prüfen"
 
 msgid "Protect Without Security Chip…"
 msgstr "Ohne Sicherheitschip schützen…"
@@ -94,11 +97,11 @@ msgstr "Gib deinen Wiederherstellungscode ein."
 msgid "This is not the right recovery code."
 msgstr "Das ist nicht der richtige Wiederherstellungscode."
 
-msgid "The two new PINs are not the same."
-msgstr "Die beiden neuen PINs sind nicht gleich."
-
 msgid "Current PIN"
 msgstr "Aktuelle PIN"
+
+msgid "The two new PINs are not the same."
+msgstr "Die beiden neuen PINs sind nicht gleich."
 
 msgid "New PIN"
 msgstr "Neue PIN"
@@ -223,8 +226,11 @@ msgstr "Der Wiederherstellungscode bringt deine Passwörter und die Schlüssel d
 msgid "The apps can start again after this. What they had protected stays lost. Confirm with your PIN."
 msgstr "Die Apps können danach neu beginnen. Was sie geschützt hatten, bleibt verloren. Bestätige mit deiner PIN."
 
-msgid "Enter the PIN you unlock your phone with, twice. If you have none yet, choose one."
-msgstr "Gib zweimal die PIN ein, mit der du dein Telefon entsperrst. Wenn du noch keine hast, wähle eine."
+msgid "The PIN unlocks your phone. It also protects your saved passwords."
+msgstr "Mit der PIN entsperrst du dein Telefon. Sie schützt auch deine gespeicherten Passwörter."
+
+msgid "Enter the PIN you unlock your phone with."
+msgstr "Gib die PIN ein, mit der du dein Telefon entsperrst."
 
 msgid "The old code is no longer valid after this. Confirm with your PIN."
 msgstr "Der alte Code gilt danach nicht mehr. Bestätige mit deiner PIN."
@@ -309,6 +315,21 @@ msgstr "Deine PIN gilt wie bisher. Mehr Schutz geht noch nicht, weil Dateien fü
 msgid "Your PIN works as before. More protection is not possible right now because the security chip does not work. Restart the phone and look here again."
 msgstr "Deine PIN gilt wie bisher. Mehr Schutz geht gerade nicht, weil der Sicherheitschip nicht funktioniert. Starte das Telefon neu und sieh hier noch einmal nach."
 
+msgid "More protection is not possible yet because files for the security chip are missing."
+msgstr "Mehr Schutz geht noch nicht, weil Dateien für den Sicherheitschip fehlen."
+
+msgid "More protection is not possible right now because the security chip does not work."
+msgstr "Mehr Schutz geht gerade nicht, weil der Sicherheitschip nicht funktioniert."
+
+msgid "You can go on with Next. Your PIN then works as before."
+msgstr "Mit „Weiter“ geht es ohne Auswahl weiter. Deine PIN gilt dann wie bisher."
+
+msgid "You can go on with Next. The phone then has no PIN."
+msgstr "Mit „Weiter“ geht es ohne Auswahl weiter. Das Telefon hat dann keine PIN."
+
+msgid "You find this again in the settings under Lock and Security."
+msgstr "Du findest das später in den Einstellungen unter „Sperre und Sicherheit“."
+
 msgid "Too many attempts. Try again in %1."
 msgstr "Zu viele Versuche. Versuche es in %1 noch einmal."
 
@@ -357,9 +378,6 @@ msgstr "Das ist nicht dieselbe PIN."
 
 msgid "This phone has a PIN already. Enter that one."
 msgstr "Dieses Telefon hat schon eine PIN. Gib diese ein."
-
-msgid "The PIN unlocks your phone. It also protects your saved passwords."
-msgstr "Mit der PIN entsperrst du dein Telefon. Sie schützt auch deine gespeicherten Passwörter."
 
 msgid "Enter the same PIN once more."
 msgstr "Gib dieselbe PIN noch einmal ein."

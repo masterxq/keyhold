@@ -50,8 +50,8 @@ WORDS = {
            "keyboard": r"^keyboard$", "keypad": r"^keypad$", "create-note": r"^create note", "open-note": r"^open$", "lock-note": r"^lock$",
            "save": r"^save$", "saved": r"note is saved", "not-saved": r"could not be saved",
            "chip-files": r"files for the security chip are missing", "chip-dead": r"security chip does not work", "chip-silent": r"security chip does not answer",
-           "try-again": r"^try again", "leave-chip": r"^protect without.*…$", "guesses": r"try all pins", "go-without": r"^continue without chip", "without-chip": r"protected without the security chip",
-           "use-chip": r"^use security chip", "chip-works": r"security chip works again", "new-setup": r"^set up"},
+           "try-again": r"^try again|^check security chip again", "leave-chip": r"^protect without.*…$", "guesses": r"try all pins", "go-without": r"^continue without chip", "without-chip": r"protected without the security chip",
+           "use-chip": r"^use security chip", "chip-works": r"security chip works again", "go-on": r"go on with next\. your pin then works as before", "new-setup": r"^set up"},
     "de": {"cancel": r"^abbrechen$", "wrong": r"falsche pin|pin (ist )?falsch", "not-recognised": r"nicht erkannt",
            "seconds": r"\b\d+\s*(s|sek|sekunden?)\b", "finger-or-pin": r"finger", "changed": r"finger.*(geändert|hinzugefügt|gelöscht)",
            "first-pin": r"(start|neustart|einschalten).*pin|pin.*(start|neustart|einschalten)", "sensor": r"(sensor|finger).*nicht verfügbar",
@@ -66,8 +66,8 @@ WORDS = {
            "keyboard": r"^tastatur$", "keypad": r"^tastenfeld$", "create-note": r"^notiz anlegen|^notiz erstellen", "open-note": r"^öffnen$",
            "lock-note": r"^sperren$", "save": r"^speichern$", "saved": r"notiz ist gespeichert", "not-saved": r"nicht gespeichert werden",
            "chip-files": r"dateien für den sicherheitschip", "chip-dead": r"sicherheitschip (funktioniert nicht|nicht funktioniert)", "chip-silent": r"sicherheitschip antwortet nicht",
-           "try-again": r"^erneut versuchen", "leave-chip": r"^ohne sicherheitschip schützen…$", "guesses": r"alle pins durchprobieren", "go-without": r"^ohne chip fortfahren", "without-chip": r"geschützt ohne sicherheitschip",
-           "use-chip": r"^sicherheitschip verwenden", "chip-works": r"sicherheitschip funktioniert wieder", "new-setup": r"^schutz einrichten"},
+           "try-again": r"^erneut versuchen|^sicherheitschip erneut prüfen", "leave-chip": r"^ohne sicherheitschip schützen…$", "guesses": r"alle pins durchprobieren", "go-without": r"^ohne chip fortfahren", "without-chip": r"geschützt ohne sicherheitschip",
+           "use-chip": r"^sicherheitschip verwenden", "chip-works": r"sicherheitschip funktioniert wieder", "go-on": r"mit „weiter“ .*pin gilt dann wie bisher", "new-setup": r"^schutz einrichten"},
 }
 
 

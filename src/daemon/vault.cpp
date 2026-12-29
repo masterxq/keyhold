@@ -693,6 +693,7 @@ Vault::Status Vault::status(uint32_t uid)
         status.noFiles = m_settings.backendFiles && !m_settings.backendFiles();
         status.canSetUp = !status.noFiles && backendWorks();
         status.silent = !status.canSetUp;
+        status.hasPin = m_account.state(uid) != AccountState::NoPassword;
     }
     status.codeKnown = session.code.has_value();
     return status;

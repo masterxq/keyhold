@@ -37,7 +37,7 @@ InitialStartModule {
         switch (stage) {
         case "warning":
             withoutChip = true;
-            existing = !!settings.status["prepared"];
+            existing = !!settings.status["has-pin"];
             stage = "pin";
             keyboard.openFor(field);
             return true;
@@ -132,6 +132,9 @@ InitialStartModule {
             } else if (root.stage === "chip" && status["can-set-up"]) {
                 root.stage = "pin";
             }
+            if (root.stage === "pin" && !busy) {
+                root.existing = !!status["has-pin"];
+            }
             root.available = true;
             // the wizard may be there before the first unlock, which is where keyhold sees the PIN
             if (status["prepared"] && root.stage === "pin" && !root.withoutChip && !busy && !asked) {
@@ -169,7 +172,7 @@ InitialStartModule {
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
                 visible: root.stage !== "code" && root.stage !== "warning"
-                text: root.stage === "chip" ? Keyhold.Texts.noChip(root.settings.status["problem"] ?? "")
+                text: root.stage === "chip" ? Keyhold.Texts.noChipYet(root.settings.status["problem"] ?? "", !!root.settings.status["has-pin"])
                     : root.stage === "pin" && !root.existing ? i18nd("keyhold", "The PIN unlocks your phone. It also protects your saved passwords.")
                     : root.stage === "repeat" ? i18nd("keyhold", "Enter the same PIN once more.")
                     : root.stage === "done" ? i18nd("keyhold", "The PIN is set, and the recovery code is written down.") : ""

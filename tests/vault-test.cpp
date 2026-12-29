@@ -1367,6 +1367,10 @@ TEST(protection_without_the_chip)
     const std::string wallet = bench.wallet();
     Secret shown;
     Vault::Restored restored;
+    CHECK(bench.vault->status(Uid).hasPin);
+    bench.account.password.clear();
+    CHECK(!bench.vault->status(Uid).hasPin);
+    bench.account.password = "1111";
     // never while the chip works
     CHECK(bench.vault->tryBackend());
     CHECK(bench.vault->beginWithoutChip(Uid, pin("1111"), shown).result == Result::ChipWorks && shown.empty());

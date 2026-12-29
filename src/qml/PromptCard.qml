@@ -16,7 +16,7 @@ FocusScope {
     readonly property string mode: details["method"] === "code" ? "code" : finger && !pinWanted ? "finger" : letters ? "letters" : "pin"
 
     property bool pinWanted: false
-    property bool letters: false
+    readonly property bool letters: PinInput.letters
     property bool checking: false
     property string typed
     property string error
@@ -43,7 +43,7 @@ FocusScope {
     }
 
     function begin(): void {
-        pinWanted = letters = checking = false;
+        pinWanted = checking = false;
         typed = error = "";
         textField.clear();
         secondsLeft = 0;
@@ -137,7 +137,11 @@ FocusScope {
             typed = typed.slice(0, -1);
         } else if (event.text.trim() !== "") {
             pinWanted = true;
-            add(event.text);
+            if (letters) {
+                textField.insert(textField.length, event.text);
+            } else {
+                add(event.text);
+            }
         } else {
             return;
         }
@@ -278,7 +282,7 @@ FocusScope {
                         display: QQC2.AbstractButton.IconOnly
                         icon.name: "input-keyboard-virtual-symbolic"
                         text: i18nd("keyhold", "Keyboard")
-                        onClicked: root.letters = true
+                        onClicked: PinInput.toggle()
                     }
                 }
                 QQC2.TextField {
@@ -303,7 +307,7 @@ FocusScope {
                     display: QQC2.AbstractButton.IconOnly
                     icon.name: "input-dialpad-symbolic"
                     text: i18nd("keyhold", "Keypad")
-                    onClicked: root.letters = false
+                    onClicked: PinInput.toggle()
                 }
             }
         }

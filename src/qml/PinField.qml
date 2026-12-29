@@ -8,8 +8,7 @@ import org.kde.kirigami as Kirigami
 Kirigami.PasswordField {
     id: root
 
-    property bool letters: false
-    signal lettersToggled()
+    readonly property bool letters: PinInput.letters
 
     // there is nothing to select in dots, and the handle for it would cover the empty field
     selectByMouse: false
@@ -23,7 +22,7 @@ Kirigami.PasswordField {
         icon.name: root.letters ? "input-dialpad-symbolic" : "input-keyboard-virtual-symbolic"
         text: root.letters ? i18nd("keyhold", "Keypad") : i18nd("keyhold", "Keyboard")
         onTriggered: {
-            root.lettersToggled();
+            PinInput.toggle();
             root.forceActiveFocus();
             Qt.inputMethod.show();
         }

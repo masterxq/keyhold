@@ -148,7 +148,6 @@ InitialStartModule {
 
                 Keyhold.PinField {
                     id: field
-                    onLettersToggled: letters = !letters
                     Layout.margins: Kirigami.Units.gridUnit
                     placeholderText: i18nd("keyhold", "PIN")
                     onAccepted: if (root.nextEnabled) root.next()

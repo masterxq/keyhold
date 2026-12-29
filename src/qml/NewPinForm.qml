@@ -14,7 +14,6 @@ ColumnLayout {
     property bool askCode: false
     property bool askOld: false
     property bool askNew: true
-    property bool letters: false // on the keyboard
     property string introduction
     property string error
 
@@ -97,8 +96,6 @@ ColumnLayout {
             }
             PinField {
                 id: oldField
-                letters: root.letters
-                onLettersToggled: root.letters = !root.letters
                 visible: root.askOld
                 enabled: !root.settings.busy
                 placeholderText: i18nd("keyhold", "Current PIN")
@@ -106,8 +103,6 @@ ColumnLayout {
             }
             PinField {
                 id: newField
-                letters: root.letters
-                onLettersToggled: root.letters = !root.letters
                 visible: root.askNew
                 enabled: !root.settings.busy
                 placeholderText: i18nd("keyhold", "New PIN")
@@ -115,8 +110,6 @@ ColumnLayout {
             }
             PinField {
                 id: againField
-                letters: root.letters
-                onLettersToggled: root.letters = !root.letters
                 visible: root.askNew
                 enabled: !root.settings.busy
                 placeholderText: i18nd("keyhold", "Repeat new PIN")

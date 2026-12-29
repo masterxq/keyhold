@@ -9,6 +9,7 @@ import zlib
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 IMAGE = os.environ.get("KEYHOLD_ACCEPTANCE_IMAGE", "keyhold-acceptance:latest")
+PREFIX = os.environ.get("KEYHOLD_ACCEPTANCE_PREFIX", "keyhold-acc-")
 USER, PIN = "phone", "1234"
 WIDTH, HEIGHT, SCALE = 415, 946, 2.6
 
@@ -64,7 +65,7 @@ class Job:
 
 class Phone:
     def __init__(self, name, language="en_US", output=None):
-        self.name, self.language, self.output = "keyhold-acc-" + name, language, output
+        self.name, self.language, self.output = PREFIX + name, language, output
         # A user id of its own: some limits of the kernel (inotify) count per id, also those of the user of this machine.
         self.uid = 20000 + zlib.crc32(self.name.encode()) % 40000
         self.agent = None

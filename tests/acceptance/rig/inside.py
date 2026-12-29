@@ -77,7 +77,7 @@ class Input:
             time.sleep(0.015)
 
 
-NAMED = {"Return": 0xFF0D, "Escape": 0xFF1B, "Tab": 0xFF09, "BackSpace": 0xFF08}
+NAMED = {"Return": 0xFF0D, "Escape": 0xFF1B, "Tab": 0xFF09, "BackSpace": 0xFF08, "WakeUp": 0x1008FF2B}
 _input = None
 
 

@@ -160,6 +160,40 @@ def wizard_lock(bench):
     is_valid(p, code)
 
 
+@case("F17-page-lock", "The phone locks, more than once, while the page after an update shows the code: it is the same code every time",
+      needs="ui", seconds=90)
+def page_lock(bench):
+    p = bench.unlocked_phone(set_up=False)
+    code = code_on_screen(p)
+    for _ in range(3):
+        time.sleep(1.5)  # a lock right after the unlock is lost
+        p.lock()
+        p.unlock()
+        time.sleep(1)
+        expect(code_on_screen(p) == code, "it is still the same code")
+    p.tap_button(p.words("next"))
+    is_valid(p, code)
+    p.lock()
+    p.unlock()
+    time.sleep(2)
+    expect(code not in " ".join(p.texts()), "and it does not come back")
+
+
+@case("F17-page-closed", "The page with the code is closed without going on: the next unlock shows the same code again", needs="ui", seconds=90)
+def page_closed(bench):
+    p = bench.unlocked_phone(set_up=False)
+    code = code_on_screen(p)
+    p.call("tap", 304, 927)  # close, in the navigation bar
+    time.sleep(2)
+    expect(code not in " ".join(p.texts()), "it does not come back at once")
+    time.sleep(1)
+    p.lock()
+    p.unlock()
+    expect(code_on_screen(p) == code, "it is the same code")
+    p.tap_button(p.words("next"))
+    is_valid(p, code)
+
+
 @case("F17-wizard-restart", "The service starts again while the first setup shows the code: the page says that it is not valid, and there is another one",
       needs="ui", seconds=90, languages=BOTH)
 def wizard_restart(bench):

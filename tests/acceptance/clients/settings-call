@@ -10,7 +10,8 @@ import dbus
 
 NAME, PATH = "io.github.masterxq.Keyhold1", "/io/github/masterxq/Keyhold1"
 SIGNATURES = {"GetStatus": "", "ChangePin": "hh", "BeginRecovery": "h", "ConfirmRecovery": "h", "BeginPreparedSetup": "", "CancelRecovery": "h",
-              "CheckCode": "h", "Restore": "hh", "StartOver": "h", "GetPassword": ""}
+              "CheckCode": "h", "Restore": "hh", "StartOver": "h", "GetPassword": "", "TryBackend": "",
+              "BeginWithoutChip": "h", "LeaveChip": "hh", "ReturnToChip": "h"}
 
 
 def give(text):

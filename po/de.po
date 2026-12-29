@@ -38,7 +38,7 @@ msgid "Checking the security chip…"
 msgstr "Sicherheitschip wird geprüft…"
 
 msgid "Try Again"
-msgstr "Noch einmal versuchen"
+msgstr "Erneut versuchen"
 
 msgid "Protect Without Security Chip…"
 msgstr "Ohne Sicherheitschip schützen…"

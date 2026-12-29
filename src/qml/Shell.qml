@@ -111,6 +111,10 @@ Item {
             return;
         }
         if (!status["set-up"] && status["prepared"]) {
+            // the settings say why; nobody is asked for what cannot work
+            if (!status["can-set-up"]) {
+                return;
+            }
             if (window.refused) {
                 return;
             }

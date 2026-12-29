@@ -16,6 +16,8 @@ ColumnLayout {
     signal openFingerprints()
 
     readonly property bool isSetUp: !!settings.status["set-up"]
+    readonly property bool canSetUp: !!settings.status["can-set-up"]
+    readonly property string problem: settings.status["problem"] ?? ""
     readonly property bool lost: settings.status["problem"] === "lost"
     readonly property string lostNames: settings.lostApplications.map(application => application.name).join(", ")
 
@@ -55,17 +57,27 @@ ColumnLayout {
     }
     Message {
         type: Kirigami.MessageType.Warning
-        visible: settings.status["problem"] === "hardware"
+        visible: root.isSetUp && root.problem === "hardware"
         text: i18nd("keyhold", "The security chip does not answer. Until it does, the recovery code unlocks your phone.")
+    }
+    Message {
+        visible: !root.isSetUp && root.problem === "files"
+        text: i18nd("keyhold", "Your PIN works as before. More protection is not possible yet because files for the security chip are missing. The phone looks for them in its Android each time it starts. If Android was removed, connect the phone to a PC and choose Repair in the installer. Your data stays.")
+    }
+    Message {
+        visible: !root.isSetUp && root.problem === "hardware"
+        text: i18nd("keyhold", "Your PIN works as before. More protection is not possible right now because the security chip does not work. Restart the phone and look here again.")
     }
 
     FormCard.FormCard {
+        // empty without both
+        visible: root.isSetUp || root.canSetUp || root.fingerprintReader
         Layout.topMargin: Kirigami.Units.gridUnit
         Layout.fillWidth: true
         enabled: settings.ready
 
         FormCard.FormButtonDelegate {
-            visible: !root.isSetUp
+            visible: root.canSetUp
             icon.name: "security-high-symbolic"
             text: i18nd("keyhold", "Set Up Protection")
             description: i18nd("keyhold", "Your PIN protects your passwords, and you get a recovery code.")
@@ -78,7 +90,7 @@ ColumnLayout {
             onClicked: root.openPage("change-pin")
         }
         FormCard.FormDelegateSeparator {
-            visible: root.fingerprintReader
+            visible: root.fingerprintReader && (root.isSetUp || root.canSetUp)
         }
         FormCard.FormButtonDelegate {
             visible: root.fingerprintReader
@@ -101,6 +113,7 @@ ColumnLayout {
     }
 
     FormCard.FormSectionText {
+        visible: root.isSetUp || root.canSetUp
         text: i18nd("keyhold", "The recovery code gets you back in when you forget the PIN or the phone has a defect.")
     }
 }

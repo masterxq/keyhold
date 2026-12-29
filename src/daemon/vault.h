@@ -57,6 +57,8 @@ struct Settings {
     std::function<void(uint32_t uid)> walletClosed;
     /// Whether the login of the system asks keyhold. Not set: it does.
     std::function<bool()> loginAsks;
+    /// Whether the files are there that the default backend needs from the manufacturer. Not set: they are.
+    std::function<bool()> backendFiles;
 };
 
 /// Everything keyhold does with secrets, one user at a time and without a user interface. Calls block (Argon2, the
@@ -128,6 +130,8 @@ public:
         int64_t recoveryCreated = 0;
         bool lost = false; ///< restore() helps; not said of single keys, see lostKeys
         bool silent = false; ///< the backend does not answer, or not to the PIN
+        bool canSetUp = false; ///< it is not set up, and the default backend has shown that it can protect it
+        bool noFiles = false; ///< it cannot be set up as files of the manufacturer are missing
         bool newPin = false; ///< restore() can set a PIN now
         bool codeKnown = false;
         std::vector<std::pair<std::string, std::string>> lostKeys;
@@ -172,6 +176,9 @@ private:
     /// False: the store is of an account that is gone, and another one got its user id. Forgets what was open of it.
     bool belongs(uint32_t uid, const User &user);
     backend::Client client(const std::string &backend) const;
+    /// Whether the default backend protects something and gives it back. Tried once, with a PIN and an account of nobody;
+    /// after that it is enough that it answers.
+    bool backendWorks();
     /// The password of an account that is not set up, with waiting times.
     Answer checkAccount(uint32_t uid, const Secret &password);
     /// Marks the account and brings /etc/shadow in line with the store.
@@ -207,6 +214,7 @@ private:
     Account &m_account;
     store::Directory m_directory;
     Failures m_failures;
+    bool m_backendProven = false;
     std::shared_ptr<bool> m_backendHangs = std::make_shared<bool>(false);
     std::map<uint32_t, std::unique_ptr<Session>> m_sessions;
     std::map<uint32_t, std::string> m_renamed; ///< known to be the same account under this name

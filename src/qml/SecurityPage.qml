@@ -65,7 +65,7 @@ ColumnLayout {
         id: client
         property bool asked: false // once: every answer changes the status, a refusal too
         onStatusChanged: {
-            if (root.page === "new-code" && status["prepared"] && root.code === "" && !busy && !asked) {
+            if (root.page === "new-code" && status["prepared"] && status["can-set-up"] && root.code === "" && !busy && !asked) {
                 asked = true;
                 beginPreparedSetup(result => {
                     if (result.error === "") {

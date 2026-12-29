@@ -99,6 +99,9 @@ int main(int argc, char **argv)
     settings.loginAsks = [config] {
         return config.loginAsks();
     };
+    settings.backendFiles = [path = config.backendFiles] {
+        return path.empty() || access(path.c_str(), F_OK) == 0;
+    };
     Worker worker(std::move(settings), account);
 
     Fd listener;

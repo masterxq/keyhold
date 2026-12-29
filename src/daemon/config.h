@@ -10,6 +10,7 @@ namespace keyhold
 /// wildcards that do not match a slash.
 struct Config {
     std::string backend = "software"; ///< for new set-ups; a store stays with the one it was made with
+    std::string backendFiles; ///< goes with backend: a path that is there as soon as that one has its files; empty: it needs none
     std::string backendDirectory = "/run/keyhold/backend"; ///< <name>.sock
     std::string stateDirectory = "/var/lib/keyhold";
     std::string unlockSocket = "/run/keyhold/unlock.sock";

@@ -49,8 +49,11 @@ bool Config::read(const std::string &path)
         const std::string key = line.substr(begin, equals == std::string::npos ? equals : equals - begin);
         std::string value = equals == std::string::npos ? std::string() : line.substr(equals + 1);
         value.erase(value.find_last_not_of(" \t\r") + 1);
-        if (key == "Backend" && value.find('/') == std::string::npos)
+        if (key == "Backend" && value.find('/') == std::string::npos) {
             backend = value;
+            backendFiles.clear(); // those of the one before
+        } else if (key == "BackendFiles")
+            backendFiles = value;
         else if (key == "BackendDirectory")
             backendDirectory = value;
         else if (key == "StateDirectory")

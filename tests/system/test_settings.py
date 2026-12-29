@@ -84,6 +84,73 @@ def set_up_without_asking_for_the_pin(system):
     equal((system.login()[0], system.login(second)[0], system.login(code)[0]), (0, 0, 7))
 
 
+def files_of_the_manufacturer(system):
+    """They are missing, then the chip is silent, then all is well: the PIN of the account works all the time."""
+    page = system.client("/usr/bin/testsettings")
+    files = "/tmp/files-of-the-manufacturer"
+    before = shadow("user")
+    os.makedirs("/usr/lib/keyhold/conf.d", exist_ok=True)
+
+    def state():
+        status = page.status()
+        return status["can-set-up"], status["problem"], status["set-up"]
+
+    def refused():
+        equal((system.login()[0], system.login("9999")[0]), (0, 7))
+        wait_for(lambda: page.status()["prepared"])
+        equal(error(page.setting("BeginPreparedSetup")), "Unavailable")
+        equal(error(page.setting("BeginRecovery", PIN)), "Unavailable")
+        equal((shadow("user"), os.path.exists(f"{STATE}/accounts/1000")), (before, False))
+        check(wallet(system), "the wallet opens as before")
+
+    def told():
+        return subprocess.run([f"{BUILD}/keyholdctl", "status"], text=True, capture_output=True, user=1000, group=1000,
+                              extra_groups=[], cwd="/", env={}, check=False).stdout
+    with open("/etc/keyhold/keyhold.conf") as file:
+        own = file.read()
+    try:
+        with open("/etc/keyhold/keyhold.conf", "w") as file:
+            file.write(own.replace("Backend=simulator\n", ""))
+        with open("/usr/lib/keyhold/conf.d/50-device.conf", "w") as file:
+            file.write(f"Backend=simulator\nBackendFiles={files}\n")
+        system.control("tee off")
+        system.restart()
+        equal(state(), (False, "files", False))
+        check("files of the manufacturer" in told() and "not possible now" in told(), told())
+        refused()
+        # they come while the service runs, but the chip does not answer
+        os.symlink("/etc", files)
+        equal(state(), (False, "hardware", False))
+        check("chip does not work" in told(), told())
+        refused()
+        # it answers, but gives nothing back
+        system.control("ok")
+        system.control("fail finish")
+        equal(state(), (False, "hardware", False))
+        refused()
+        system.control("ok")
+        equal(state(), (True, "", False))
+        code = page.setting("BeginPreparedSetup")["result"][0]["secret"]
+        equal(error(page.setting("ConfirmRecovery", code)), None)
+        equal((state(), system.login()[0], system.login(code)[0]), ((False, "", True), 0, 0))
+        # gone again: for an account that is set up nothing changes as long as the chip answers
+        os.unlink(files)
+        system.restart()
+        equal((state(), system.login()[0]), ((False, "", True), 0))
+        # an administrator who takes another backend does not wait for files of this one
+        with open("/etc/keyhold/keyhold.conf", "w") as file:
+            file.write(own.replace("Backend=simulator", "Backend=software"))
+        system.restart()
+        other = system.client("/usr/bin/testsettings", 1001).status()
+        equal((other["can-set-up"], other["problem"]), (True, ""))
+    finally:
+        with open("/etc/keyhold/keyhold.conf", "w") as file:
+            file.write(own)
+        os.unlink("/usr/lib/keyhold/conf.d/50-device.conf")
+        if os.path.lexists(files):
+            os.unlink(files)
+
+
 def the_pin_is_nowhere(system):
     """After the set-up no file of the system lets anyone check a PIN."""
     old = shadow("user")
@@ -463,6 +530,6 @@ def start_over(system):
     check(any(name.count(".") == 2 and "previous" not in name for name in os.listdir(STATE)), "the store before is kept")
 
 
-main([status, set_up_without_asking_for_the_pin, the_pin_is_nowhere, pin_change, guessing_through_the_settings, locked_account, two_pages_with_a_code,
+main([status, set_up_without_asking_for_the_pin, files_of_the_manufacturer, the_pin_is_nowhere, pin_change, guessing_through_the_settings, locked_account, two_pages_with_a_code,
       number_of_a_deleted_user, login_that_does_not_ask_keyhold,
       crash_while_the_code_is_made, crash_during_a_pin_change, recovery, forgotten_pin, another_backend, offline_tool, command_line, start_over], sys.argv[1:])

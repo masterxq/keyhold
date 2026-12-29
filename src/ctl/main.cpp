@@ -121,7 +121,8 @@ int status()
     const auto yes = [&](const QString &name) {
         return status.value(name).toBool();
     };
-    printf("set up:         %s\n", yes(u"set-up"_s) ? "yes" : "no, nothing is protected; see set-up");
+    printf("set up:         %s\n", yes(u"set-up"_s) ? "yes" : yes(u"can-set-up"_s) ? "no, nothing is protected; see set-up"
+                                                            : "no, and not possible now; the PIN works as without keyhold");
     printf("wallet:         %s\n", yes(u"unlocked"_s) ? "unlocked" : "waits for the first PIN");
     const QString used = status.value(u"backend"_s).toString();
     const QString usual = status.value(u"default-backend"_s).toString();
@@ -139,6 +140,10 @@ int status()
     const QString problem = status.value(u"problem"_s).toString();
     if (problem == u"lost")
         puts("problem:        the PIN opens nothing any more; restore with the recovery code");
+    else if (problem == u"files")
+        puts("problem:        files of the manufacturer for the security chip are missing");
+    else if (problem == u"hardware" && !yes(u"set-up"_s))
+        puts("problem:        the security chip does not work");
     else if (problem == u"hardware")
         printf("problem:        the PIN cannot be checked; the recovery code opens everything until it can be%s\n",
                yes(u"new-pin"_s) ? ",\n                or set a new PIN with restore" : "");

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: keyhold\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-28 20:35+0100\n"
+"POT-Creation-Date: 2026-12-29 07:50+0100\n"
 "Language: de\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -213,6 +213,12 @@ msgstr "Verlorene Schlüssel entfernen …"
 
 msgid "The security chip does not answer. Until it does, the recovery code unlocks your phone."
 msgstr "Der Sicherheitschip antwortet nicht. Bis er wieder geht, entsperrt der Wiederherstellungscode dein Telefon."
+
+msgid "Your PIN works as before. More protection is not possible yet because files for the security chip are missing. The phone looks for them in its Android each time it starts. If Android was removed, connect the phone to a PC and choose Repair in the installer. Your data stays."
+msgstr "Deine PIN gilt wie bisher. Mehr Schutz geht noch nicht, weil Dateien für den Sicherheitschip fehlen. Das Telefon sucht sie bei jedem Start in seinem Android. Wurde Android gelöscht, schließ das Telefon an einen PC an und wähle im Installer „Repair“. Deine Daten bleiben."
+
+msgid "Your PIN works as before. More protection is not possible right now because the security chip does not work. Restart the phone and look here again."
+msgstr "Deine PIN gilt wie bisher. Mehr Schutz geht gerade nicht, weil der Sicherheitschip nicht funktioniert. Starte das Telefon neu und sieh hier noch einmal nach."
 
 msgid "Your PIN protects your passwords, and you get a recovery code."
 msgstr "Deine PIN schützt deine Passwörter, und du bekommst einen Wiederherstellungscode."

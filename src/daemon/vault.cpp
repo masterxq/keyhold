@@ -27,6 +27,7 @@ constexpr time_t DraftSeconds = 60 * 60; ///< a code that is shown may wait this
 constexpr time_t CodeKnownSeconds = 30 * 60; ///< after a login with the code
 constexpr size_t AppKeySize = 32;
 constexpr size_t MaxPin = 512;
+constexpr uint32_t Nobody = 0x03fffffe; ///< account for the trial of a backend; the highest ones a TEE has places for
 
 Answer answerOf(const backend::Outcome &outcome)
 {
@@ -144,6 +145,33 @@ Client Vault::client(const std::string &backend) const
     Client client(m_settings.backendSocket(backend), m_settings.backendTimeoutMs);
     client.setPatience(m_backendHangs);
     return client;
+}
+
+bool Vault::backendWorks()
+{
+    Client client = this->client(m_settings.backend);
+    backend::Capabilities capabilities;
+    if (client.capabilities(capabilities) != BackendStatus::Ok || capabilities.pin == backend::Level::None)
+        return false;
+    if (m_backendProven)
+        return true;
+    const Secret pin = newWalletPassword();
+    const Secret secret = Secret::random(crypto::KeySize);
+    Secret opened;
+    Bytes credential;
+    Bytes blob;
+    uint32_t operation = 0;
+    const bool enrolled = client.enrollPin(Nobody, pin, {}, credential).status == BackendStatus::Ok;
+    m_backendProven = enrolled && client.seal(Method::Pin, credential, secret, blob) == BackendStatus::Ok
+        && client.begin(blob, operation) == BackendStatus::Ok
+        && client.authorizePin(operation, credential, pin).status == BackendStatus::Ok
+        && client.finish(operation, opened) == BackendStatus::Ok && opened.equals(secret);
+    // what failed may have ended the connection, and with it what was begun
+    const bool ended = !enrolled || this->client(m_settings.backend).retirePin(credential, {}) == BackendStatus::Ok;
+    m_backendProven = m_backendProven && ended;
+    if (!m_backendProven)
+        qCWarning(lcVault) << "the backend" << m_settings.backend.c_str() << "answers but does not work: nobody can be set up";
+    return m_backendProven;
 }
 
 bool Vault::unlocked(uint32_t uid) const
@@ -659,6 +687,11 @@ Vault::Status Vault::status(uint32_t uid)
     status.newPin = client(status.backend).capabilities(status.capabilities) == BackendStatus::Ok
         && status.capabilities.pin != backend::Level::None;
     status.silent = !status.newPin || session.codeNeeded;
+    if (!status.setUp && load != Load::Damaged) {
+        status.noFiles = m_settings.backendFiles && !m_settings.backendFiles();
+        status.canSetUp = !status.noFiles && backendWorks();
+        status.silent = !status.canSetUp;
+    }
     status.codeKnown = session.code.has_value();
     return status;
 }
@@ -679,6 +712,8 @@ Answer Vault::draftRecovery(uint32_t uid, User &user, const Secret &pin, Secret 
     } else {
         // the draft of another page ends even if this fails: the new enrolment takes the place of its own
         sessionOf(uid).draft.reset();
+        if (!backendWorks())
+            return {Result::Unavailable};
         if (const Answer answer = newWrap(uid, user, m_settings.backend, pin, draft.wrappingKey); !answer.ok())
             return answer;
         draft.wrap = user.wrap;

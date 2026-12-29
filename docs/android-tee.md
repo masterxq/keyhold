@@ -26,10 +26,13 @@ The package of the device also
 - has `keyhold.service` want `keyhold-android-tee.socket` and `keyhold-android-tee.service`: neither is enabled by itself,
   and both stop and start again with `keyhold.service`,
 - lets the unit of the HAL end with `keyhold-android-tee.service` (`BindsTo=`), as it registers only once,
-- makes the backend the default: `Backend=android-tee` in `/usr/lib/keyhold/conf.d/50-device.conf`.
+- makes the backend the default: `Backend=android-tee` in `/usr/lib/keyhold/conf.d/50-device.conf`, and names in the line
+  below it, `BackendFiles=<path>`, what is there only once all files of the manufacturer are.
 
-The files of the manufacturer are no part of any package. Where they are missing nobody can be set up, and an account that is set
-up has the recovery code; the journal of `keyhold-android-tee` says which part is not there. It never changes to the software
+The files of the manufacturer are no part of any package; the one of the device may take them from the Android on the same
+device. Where they are missing, or the chip fails the trial keyholdd makes before the first set-up, nobody can be set up: the
+PIN works as without keyhold, no page asks for anything, and the settings say what is missing. An account that is set up then
+has the recovery code; the journal of `keyhold-android-tee` says which part is not there. It never changes to the software
 backend by itself.
 
 ## Sockets

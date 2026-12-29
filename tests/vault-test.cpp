@@ -278,6 +278,45 @@ TEST(before_the_set_up_nothing_changes)
     CHECK(bench.vault->beginRecovery(Uid, pin("1111"), shown).result == Result::Unavailable);
 }
 
+TEST(nobody_is_set_up_with_a_backend_that_does_not_work)
+{
+    Bench bench;
+    Secret shown;
+    const auto offered = [&] {
+        const auto status = bench.vault->status(Uid);
+        CHECK(!status.setUp && status.silent != status.canSetUp && status.unlocked);
+        CHECK(bench.vault->beginRecovery(Uid, pin("1111"), shown).ok() == status.canSetUp);
+        CHECK(bench.account.login.empty() && bench.letsIn("1111") && !bench.wallet().empty());
+        return status.canSetUp;
+    };
+    const auto calls = [&](const std::string &call) {
+        const std::string state = bench.control("state");
+        const size_t at = state.find(' ' + call + '=');
+        return at == std::string::npos ? -1 : std::stoi(state.substr(at + call.size() + 2));
+    };
+    // it answers, but one step of the way fails
+    for (const char *call : {"import", "begin", "finish", "enroll", "verify", "remove"}) {
+        CHECK(bench.control(std::string("fail ") + call) == "ok");
+        CHECK(!offered());
+        bench.control("ok");
+    }
+    bench.control("tee off");
+    CHECK(!offered());
+    // found out without a new start of the service, and tried only once
+    bench.control("ok");
+    CHECK(offered());
+    const int finished = calls("finish");
+    CHECK(finished > 0 && offered() && bench.vault->status(1001).canSetUp && calls("finish") == finished);
+    // nothing of the trial stays
+    CHECK(bench.files() == 1 && !fs::exists(bench.work / "state/accounts/1000"));
+    // it worked before, but not now
+    bench.control("tee off");
+    CHECK(!offered());
+    bench.control("ok");
+    bench.code("1111");
+    CHECK(!bench.vault->status(Uid).canSetUp && !bench.vault->status(Uid).silent && bench.unlock("1111") == Result::Ok);
+}
+
 TEST(set_up)
 {
     Bench bench;

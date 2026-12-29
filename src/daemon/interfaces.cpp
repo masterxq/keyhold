@@ -188,10 +188,11 @@ QVariantMap SettingsAdaptor::GetStatus(const QDBusMessage &message)
                     lost.append({QString::fromStdString(app), QString::fromStdString(name)});
                 service->reply(call, {QVariantMap{{u"set-up"_s, status.setUp},
                                                   {u"prepared"_s, status.prepared},
+                                                  {u"can-set-up"_s, status.canSetUp},
                                                   {u"unlocked"_s, status.unlocked},
                                                   {u"code-known"_s, status.codeKnown},
                                                   {u"recovery-created"_s, qlonglong(status.recoveryCreated)},
-                                                  {u"problem"_s, status.lost ? u"lost"_s : status.silent ? u"hardware"_s : QString()},
+                                                  {u"problem"_s, status.lost ? u"lost"_s : status.noFiles ? u"files"_s : status.silent ? u"hardware"_s : QString()},
                                                   {u"new-pin"_s, status.newPin},
                                                   {u"default-backend"_s, QString::fromStdString(status.defaultBackend)},
                                                   {u"lost-keys"_s, QVariant::fromValue(lost)},

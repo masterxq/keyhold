@@ -99,7 +99,8 @@ InitialStartModule {
     readonly property Keyhold.Settings settings: Keyhold.Settings {
         property bool asked: false // once: every answer changes the status, a refusal too
         onStatusChanged: {
-            if (!ready || status["set-up"]) {
+            // not at all on a phone that cannot protect the PIN (now); a page that is open stays
+            if (!ready || status["set-up"] || !status["can-set-up"]) {
                 return;
             }
             root.available = true;

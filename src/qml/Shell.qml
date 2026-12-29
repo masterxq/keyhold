@@ -85,16 +85,13 @@ Item {
 
     onLockedChanged: {
         if (locked) {
-            // nothing half typed or shown stays behind the lock screen
+            // nothing half typed or shown stays behind the lock screen; a code comes back after it, as it may be on paper already
             window.active = false;
-            if (window.code !== "") {
-                keyholdSettings.cancelRecovery(window.code);
-                window.code = "";
-            }
             again.active = false;
             window.refused = false;
         } else {
             keyholdSettings.refresh();
+            later.restart();
         }
     }
     onInitialSetupChanged: later.restart()
@@ -110,12 +107,19 @@ Item {
         if (locked || initialSetup || !keyholdSettings.ready || keyholdSettings.busy || window.active) {
             return;
         }
-        if (!status["set-up"] && status["prepared"]) {
+        if (status["set-up"]) {
+            window.code = ""; // confirmed, or set up in another place meanwhile
+        }
+        if (!status["set-up"] && (window.code !== "" || status["prepared"])) {
             // the settings say why; nobody is asked for what cannot work
             if (!status["can-set-up"]) {
                 return;
             }
             if (window.refused) {
+                return;
+            }
+            if (window.code !== "") {
+                window.show("code", window.code);
                 return;
             }
             keyholdSettings.beginPreparedSetup(result => {
@@ -139,7 +143,7 @@ Item {
         id: window
 
         property string page
-        property string code
+        property string code // stays the same until it is confirmed, however often the page comes
         property bool refused: false // no code until the next unlock; every answer changes the status, a refusal too
         property bool answered: false // the question for a new PIN comes once for each unlock with the code
 
@@ -161,7 +165,11 @@ Item {
             onReplaced: code => window.code = code
             onFinished: Qt.callLater(() => {
                 window.answered = window.page === "new-pin";
-                window.code = "";
+                if (window.page !== "code" || confirmed) {
+                    window.code = "";
+                } else {
+                    window.refused = true; // closed: it comes back with the next unlock
+                }
                 window.active = false;
             })
         }

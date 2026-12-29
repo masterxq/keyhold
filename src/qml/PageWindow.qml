@@ -13,6 +13,8 @@ Kirigami.ApplicationWindow {
     property string code
 
     signal finished()
+    // the code is valid now
+    property bool confirmed: false
     // another code took the place of this one; empty: there is none yet
     signal replaced(string code)
     // the keys of these applications cannot be restored
@@ -44,7 +46,10 @@ Kirigami.ApplicationWindow {
                     code: root.code
                     confirmText: codeButtons.mainText
                     introduction: i18nd("keyhold", "From now on your PIN protects your passwords. Write this code down for it.")
-                    onConfirmed: root.finished()
+                    onConfirmed: {
+                        root.confirmed = true;
+                        root.finished();
+                    }
                     onReplaced: code => root.replaced(code)
                     onInvalid: root.replaced("")
                 }

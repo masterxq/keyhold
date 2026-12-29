@@ -372,7 +372,7 @@ def own_password(bench):
 def only_the_code(bench, p):
     p.enter_pin(PIN)
     begin = time.monotonic()
-    expect(p.lock_screen_says(p.words("cannot-check"), 10), "the lock screen says that the PIN cannot be checked and asks for the code")
+    expect(p.lock_screen_says(p.words("cannot-check"), 20), "the lock screen says that the PIN cannot be checked and asks for the code")
     bench.note("said after %.1f s" % (time.monotonic() - begin))
     expect(p.unlock_with_code(pause=0.4) < 12, "the code unlocks soon, and no key is lost when it is typed right away")
 

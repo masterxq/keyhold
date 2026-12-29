@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstring>
 #include <ctime>
+#include <set>
 
 namespace keyhold
 {
@@ -739,6 +740,25 @@ Answer Vault::draftRecovery(uint32_t uid, User &user, const std::string &backend
 Answer Vault::beginRecovery(uint32_t uid, const Secret &pin, Secret &shownCode)
 {
     return beginWith(m_settings.backend, uid, pin, shownCode);
+}
+
+bool Vault::reachable()
+{
+    std::set<std::string> backends;
+    for (const uint32_t uid : m_directory.users()) {
+        User user;
+        if (m_directory.load(uid, user) == Load::Ok && user.setUp() && user.wrap)
+            backends.insert(user.wrap->backend);
+    }
+    if (backends.empty()) {
+        if (m_settings.backendFiles && !m_settings.backendFiles())
+            return true;
+        backends.insert(m_settings.backend);
+    }
+    return std::all_of(backends.begin(), backends.end(), [this](const std::string &backend) {
+        backend::Capabilities capabilities;
+        return client(backend).capabilities(capabilities) == BackendStatus::Ok && capabilities.pin != backend::Level::None;
+    });
 }
 
 bool Vault::tryBackend()

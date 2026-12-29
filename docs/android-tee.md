@@ -27,7 +27,8 @@ The package of the device also
   and both stop and start again with `keyhold.service`,
 - lets the unit of the HAL end with `keyhold-android-tee.service` (`BindsTo=`), as it registers only once,
 - makes the backend the default: `Backend=android-tee` in `/usr/lib/keyhold/conf.d/50-device.conf`, and names in the line
-  below it, `BackendFiles=<path>`, what is there only once all files of the manufacturer are.
+  below it, `BackendFiles=<path>`, what is there only once all files of the manufacturer are, and in `BackendUnit=<unit>` the one that gets
+  them and starts the HAL, for "Try Again" in the settings.
 
 The files of the manufacturer are no part of any package; the one of the device may take them from the Android on the same
 device. Where they are missing, or the chip fails the trial keyholdd makes before the first set-up, nobody can be set up: the

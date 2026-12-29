@@ -11,6 +11,7 @@ namespace keyhold
 struct Config {
     std::string backend = "software"; ///< for new set-ups; a store stays with the one it was made with
     std::string backendFiles; ///< goes with backend: a path that is there as soon as that one has its files; empty: it needs none
+    std::string backendUnit; ///< goes with backend: started when someone tries again and the files are not there; it gets them
     std::string backendDirectory = "/run/keyhold/backend"; ///< <name>.sock
     std::string stateDirectory = "/var/lib/keyhold";
     std::string unlockSocket = "/run/keyhold/unlock.sock";

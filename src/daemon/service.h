@@ -6,6 +6,7 @@
 #include "unlocksocket.h"
 
 #include <QDBusConnection>
+#include <QDBusObjectPath>
 #include <QDBusServiceWatcher>
 #include <QDBusUnixFileDescriptor>
 #include <QDeadlineTimer>
@@ -64,12 +65,17 @@ public:
 
     /// One of the programs in Setups=.
     bool maySetUp(const Caller &caller) const;
+    /// Not all backends answered since the start, and it is too early to call that a failure.
+    bool starting() const { return m_starting; }
+    /// Has missing files fetched by the unit of the device, and tries the default backend.
+    void tryBackend(std::function<void(bool works)> then);
     Worker &worker() { return m_worker; }
     void changed();
 
 private Q_SLOTS:
     void sessionChanged(const QString &interface, const QVariantMap &changed, const QStringList &invalidated,
                         const QDBusMessage &message);
+    void jobRemoved(uint id, const QDBusObjectPath &job, const QString &unit, const QString &result);
 
 private:
     /// The application behind an executable; empty id: none.
@@ -79,6 +85,9 @@ private:
     void askWallet(uint32_t uid, const QDBusMessage &call);
     void locked(uint32_t uid);
     void loginAnswered(uint32_t uid, const Answer &answer);
+    /// Goes on as soon as the backends answer, or when the time is up.
+    void awaitBackends(QDeadlineTimer until, std::function<void()> then);
+    void started();
     /// Brings what the lock screen shows in line with the vault, and looks again as long as the code is needed.
     void updateCodeNeeded(uint32_t uid, bool probe);
     void setLockScreen(uint32_t uid, bool codeNeeded, uint32_t seconds);
@@ -103,13 +112,19 @@ private:
         QDeadlineTimer lockedOut{0};
         QTimer lockoutEnd;
         QTimer probe;
+        QDeadlineTimer nextProbe{0}; ///< for those who ask
     };
     std::map<uint32_t, LockScreen> m_lockScreens;
     struct Login {
         uint32_t uid;
         std::function<void(UnlockSocket::Reply)> reply;
+        Secret text; ///< only while starting
     };
-    QHash<quint64, Login> m_logins;
+    std::map<quint64, Login> m_logins;
+    void login(Login login);
+    bool m_starting = true;
+    std::vector<Login> m_early; ///< for a backend that does not answer yet
+    QHash<QString, std::function<void()>> m_jobs; ///< of systemd
     QHash<uint32_t, QList<QDBusMessage>> m_wallets; ///< calls that wait for the first unlock
 };
 }

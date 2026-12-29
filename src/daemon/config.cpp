@@ -52,8 +52,11 @@ bool Config::read(const std::string &path)
         if (key == "Backend" && value.find('/') == std::string::npos) {
             backend = value;
             backendFiles.clear(); // those of the one before
+            backendUnit.clear();
         } else if (key == "BackendFiles")
             backendFiles = value;
+        else if (key == "BackendUnit" && value.ends_with(".service") && value.find('/') == std::string::npos)
+            backendUnit = value;
         else if (key == "BackendDirectory")
             backendDirectory = value;
         else if (key == "StateDirectory")

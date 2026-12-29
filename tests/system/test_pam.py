@@ -95,6 +95,41 @@ def backend_is_silent_or_forgot(system):
             equal(screen(client)["code-needed"], False)
 
 
+def backend_starts_late(system):
+    """A chip that comes up after keyhold is no broken one: the PIN waits for it, and nobody asks for the code."""
+    system.set_up()
+    client = system.client("/usr/bin/noentry")
+    system.control("tee off")
+    system.restart()
+    timer = threading.Timer(6, lambda: system.control("tee on"))
+    timer.start()
+    result = system.pam(PIN)
+    equal((result["result"], result["texts"]), (0, []))
+    check(5 < result["seconds"] < 9, result)
+    equal(screen(client)["code-needed"], False)
+    timer.join()
+    # a wrong one is wrong, and a code does not wait
+    system.control("tee off")
+    system.restart()
+    result = system.pam(system.code)
+    equal((result["result"], result["seconds"] < 3), (0, True), result)
+    threading.Timer(3, lambda: system.control("tee on")).start()
+    equal(system.pam("9999")["result"], 7)
+    # it never comes: the code is asked for in time
+    system.control("tee off")
+    system.restart()
+    begin = time.monotonic()
+    result = system.pam(PIN)
+    equal((result["result"], result["texts"]), (7, [NOT_NOW]))
+    check(12 < time.monotonic() - begin < 20, result)
+    check(screen(client)["code-needed"], "the lock screen asks for the code")
+    # who looks at the lock screen sees at once that it is back
+    system.control("tee on")
+    time.sleep(1.1)
+    screen(client)
+    wait_for(lambda: not screen(client)["code-needed"], 1.5, "the lock screen does not hear that the PIN works again")
+
+
 def disk_without_space(system):
     """The PIN goes on, and wrong ones count: whoever has to make room must get in first."""
     small = "/tmp/small"
@@ -256,5 +291,5 @@ def change_with_passwd(system):
           [line for line in before.splitlines() if line.startswith("user:")], f"/etc/shadow {result.stderr}")
 
 
-main([account_that_is_not_set_up, account_that_is_set_up, lockout, backend_is_silent_or_forgot, disk_without_space, keyhold_is_silent,
+main([account_that_is_not_set_up, account_that_is_set_up, lockout, backend_is_silent_or_forgot, backend_starts_late, disk_without_space, keyhold_is_silent,
       pin_typed_during_a_crash, from_another_machine, module_is_missing_or_broken, change_with_passwd], sys.argv[1:])

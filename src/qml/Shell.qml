@@ -129,6 +129,9 @@ Item {
             });
         } else if (status["code-known"] && status["new-pin"] && !window.answered) {
             window.show("new-pin", "");
+        } else if (status["code-known"] && status["problem"] === "hardware" && !status["starting"] && !silent.told) {
+            silent.told = true;
+            silent.active = true;
         }
     }
 
@@ -161,6 +164,33 @@ Item {
                 window.code = "";
                 window.active = false;
             })
+        }
+    }
+
+    // ---- the chip does not answer, and the user typed the code because of it
+    Loader {
+        id: silent
+        property bool told: false // once
+        readonly property bool over: keyholdSettings.ready && keyholdSettings.status["problem"] !== "hardware"
+        onOverChanged: if (over) active = false
+        active: false
+        sourceComponent: KNotification.Notification {
+            componentName: "plasma_workspace"
+            eventId: "notification"
+            iconName: "security-low-symbolic"
+            title: i18nd("keyhold", "The security chip does not answer")
+            text: i18nd("keyhold", "Until it does, the recovery code unlocks your phone. The settings show what you can do.")
+            urgency: KNotification.Notification.HighUrgency
+            defaultAction: KNotification.NotificationAction {
+                label: i18nd("keyhold", "Lock and Security")
+                onActivated: Qt.openUrlExternally("systemsettings:kcm_keyhold")
+            }
+            actions: KNotification.NotificationAction {
+                label: i18nd("keyhold", "Lock and Security")
+                onActivated: Qt.openUrlExternally("systemsettings:kcm_keyhold")
+            }
+            Component.onCompleted: sendEvent()
+            Component.onDestruction: close()
         }
     }
 

@@ -169,6 +169,9 @@ public:
     Answer leaveChip(uint32_t uid, const Secret &typedCode, const Secret &pin, Restored &restored);
     /// Back to the default backend with the PIN, which stays.
     Answer returnToChip(uint32_t uid, const Secret &pin, Restored &restored);
+    /// Whether the backends that hold something answer, or the default one if none does. True as well if files are missing
+    /// for that: waiting does not bring them.
+    bool reachable();
     /// Tries the default backend anew: files, and something protected and given back.
     bool tryBackend();
     Answer startOver(uint32_t uid, const Secret &pin);

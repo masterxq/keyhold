@@ -127,7 +127,7 @@ InitialStartModule {
             if (!ready || status["set-up"]) {
                 return;
             }
-            if (root.stage === "pin" && !root.withoutChip && !status["can-set-up"]) {
+            if (root.stage === "pin" && !root.withoutChip && !status["can-set-up"] && !status["starting"]) {
                 root.stage = "chip";
             } else if (root.stage === "chip" && status["can-set-up"]) {
                 root.stage = "pin";

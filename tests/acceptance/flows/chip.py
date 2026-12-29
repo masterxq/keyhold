@@ -65,7 +65,8 @@ def full_phone(bench):
       needs="ui", seconds=120, languages=BOTH)
 def missing(bench):
     p = bench.phone(set_up=False, session=False)
-    p.root("echo BackendFiles=%s >> /etc/keyhold/keyhold.conf; systemctl restart keyhold" % FILES)
+    p.root("printf '[Service]\\nType=oneshot\\nExecStart=/bin/sh -c \"test -e /run/there && touch %s\"\\n' > /etc/systemd/system/fetch-files.service;"
+           "systemctl daemon-reload; printf 'BackendFiles=%s\\nBackendUnit=fetch-files.service\\n' >> /etc/keyhold/keyhold.conf; systemctl restart keyhold" % (FILES, FILES))
     p.start_session()
     p.unlock()
     no_code_on_screen(p, 4)
@@ -73,10 +74,14 @@ def missing(bench):
     shows(p, "chip-files", "leave-chip")
     not_offered(p, "new-setup")
     picture(p, "SET-6-files")
-    # the files come, but the chip is silent
-    p.hardware("tee off")
-    p.root("touch " + FILES)
     p.tap_button(p.words("try-again"))
+    time.sleep(3)
+    shows(p, "chip-files", "leave-chip")
+    # the unit of the device finds them now, but the chip is silent
+    p.hardware("tee off")
+    p.root("touch /run/there")
+    p.tap_button(p.words("try-again"))
+    wait_until(lambda: p.root("test -e " + FILES, check=False).returncode == 0, 5, 0.1, "trying again gets the files")
     shows(p, "chip-dead")
     picture(p, "SET-6-silent")
     without_chip(p, "CHIP-1")

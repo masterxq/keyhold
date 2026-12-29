@@ -150,7 +150,7 @@ def no_choice(bench):
     expect_letters(p, "during an outage")
     p.call("text", PIN, 0.1)
     p.call("key", "Return")
-    wait_until(p.letters, 12, 0.1, "the lock screen asks for the code")
+    wait_until(p.letters, 20, 0.1, "the lock screen asks for the code")
     p.unlock_with_code()
     p.hardware("tee on")
     lock(p)

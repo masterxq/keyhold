@@ -430,7 +430,7 @@ def early_return(bench):
     if not p.letters():
         p.enter_pin(PIN)
     begin = time.monotonic()
-    wait_until(p.letters, 10, 0.02, "the lock screen switches to letters by itself")
+    wait_until(p.letters, 20, 0.02, "the lock screen switches to letters by itself")
     begin = max(begin, time.monotonic() - 0.3)
     code_at_once(begin)
 

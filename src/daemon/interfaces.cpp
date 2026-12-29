@@ -188,6 +188,7 @@ QVariantMap SettingsAdaptor::GetStatus(const QDBusMessage &message)
                     lost.append({QString::fromStdString(app), QString::fromStdString(name)});
                 service->reply(call, {QVariantMap{{u"set-up"_s, status.setUp},
                                                   {u"prepared"_s, status.prepared},
+                                                  {u"starting"_s, service->starting()},
                                                   {u"can-set-up"_s, status.canSetUp},
                                                   {u"has-pin"_s, status.hasPin},
                                                   {u"without-chip"_s, status.withoutChip},
@@ -305,14 +306,9 @@ bool SettingsAdaptor::TryBackend(const QDBusMessage &message)
             service->fail(call, {Result::Denied});
             return;
         }
-        service->worker().run(
-            service,
-            [](Vault &vault) {
-                return Answer{vault.tryBackend() ? Result::Ok : Result::Unavailable};
-            },
-            [service, call](const Answer &answer) {
-                service->reply(call, {answer.ok()});
-            });
+        service->tryBackend([service, call](bool works) {
+            service->reply(call, {works});
+        });
     });
     return {};
 }

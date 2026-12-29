@@ -25,6 +25,13 @@ const auto Properties = u"org.freedesktop.DBus.Properties"_s;
 constexpr int MaxReason = 200;
 constexpr int MaxWaitingWallets = 16;
 constexpr int ProbeMs = 10000;
+constexpr int StartMs = 15000; ///< a login waits 20 s for its answer
+constexpr int StartPauseMs = 250;
+constexpr int FetchMs = 60000;
+constexpr int FetchedMs = 5000; ///< from the files to an answer of the backend
+const auto Systemd = u"org.freedesktop.systemd1"_s;
+const auto SystemdPath = u"/org/freedesktop/systemd1"_s;
+const auto SystemdManager = u"org.freedesktop.systemd1.Manager"_s;
 
 UnlockSocket::Reply replyOf(const Answer &answer)
 {
@@ -79,9 +86,16 @@ Service::Service(const Config &config, Worker &worker, QDBusConnection bus)
         changed();
     });
     connect(&m_worker, &Worker::loginAnswered, this, [this](quint64 number, const Answer &answer) {
-        const Login login = m_logins.take(number);
-        if (login.reply)
-            login.reply(replyOf(answer));
+        const auto it = m_logins.find(number);
+        if (it == m_logins.end())
+            return;
+        Login login = std::move(it->second);
+        m_logins.erase(it);
+        if (m_starting && answer.result == Result::Unavailable) {
+            m_early.push_back(std::move(login));
+            return;
+        }
+        login.reply(replyOf(answer));
         loginAnswered(login.uid, answer);
     });
 }
@@ -94,6 +108,8 @@ bool Service::start()
     }
     m_bus.connect(LogindService, QString(), Properties, u"PropertiesChanged"_s, this,
                   SLOT(sessionChanged(QString, QVariantMap, QStringList, QDBusMessage)));
+    m_bus.connect(Systemd, SystemdPath, SystemdManager, u"JobRemoved"_s, this,
+                  SLOT(jobRemoved(uint, QDBusObjectPath, QString, QString)));
     if (!m_bus.registerObject(ObjectPath, this, QDBusConnection::ExportAdaptors) || !m_bus.registerService(ServiceName)) {
         qCCritical(lcService) << "cannot take the name on the bus:" << m_bus.lastError().message();
         return false;
@@ -106,7 +122,86 @@ bool Service::start()
         },
         [](const Answer &) {
         });
+    awaitBackends(QDeadlineTimer(StartMs), [this] {
+        started();
+    });
     return true;
+}
+
+// ---- backends that are slower than we are
+
+void Service::awaitBackends(QDeadlineTimer until, std::function<void()> then)
+{
+    m_worker.run(
+        this,
+        [](Vault &vault) {
+            return vault.reachable();
+        },
+        [this, until, then = std::move(then)](bool reachable) mutable {
+            if (reachable || until.hasExpired()) {
+                then();
+                return;
+            }
+            QTimer::singleShot(StartPauseMs, this, [this, until, then = std::move(then)]() mutable {
+                awaitBackends(until, std::move(then));
+            });
+        });
+}
+
+void Service::started()
+{
+    m_starting = false;
+    for (Login &early : std::exchange(m_early, {}))
+        login(std::move(early));
+    changed();
+}
+
+void Service::tryBackend(std::function<void(bool)> then)
+{
+    const auto attempt = [this, then = std::move(then)] {
+        m_worker.run(
+            this,
+            [](Vault &vault) {
+                return vault.tryBackend();
+            },
+            then);
+    };
+    const auto missing = [this] {
+        return !m_config.backendFiles.empty() && access(m_config.backendFiles.c_str(), F_OK) != 0;
+    };
+    if (m_config.backendUnit.empty() || !missing()) {
+        attempt();
+        return;
+    }
+    // a fixed name from the configuration, and nothing goes with it
+    auto call = QDBusMessage::createMethodCall(Systemd, SystemdPath, SystemdManager, u"StartUnit"_s);
+    call << QString::fromStdString(m_config.backendUnit) << u"replace"_s;
+    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(call), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, attempt, missing] {
+        watcher->deleteLater();
+        const QDBusPendingReply<QDBusObjectPath> reply = *watcher;
+        if (reply.isError()) {
+            qCWarning(lcService) << "cannot start" << m_config.backendUnit.c_str() << reply.error().message();
+            attempt();
+            return;
+        }
+        const QString job = reply.value().path();
+        m_jobs.insert(job, [this, attempt, missing] {
+            if (missing())
+                attempt();
+            else
+                awaitBackends(QDeadlineTimer(FetchedMs), attempt);
+        });
+        QTimer::singleShot(FetchMs, this, [this, job] {
+            jobRemoved(0, QDBusObjectPath(job), {}, {});
+        });
+    });
+}
+
+void Service::jobRemoved(uint, const QDBusObjectPath &job, const QString &, const QString &)
+{
+    if (const auto done = m_jobs.take(job.path()))
+        done();
 }
 
 // ---- callers and answers
@@ -520,7 +615,7 @@ UnlockSocket::Handler Service::loginHandler()
     return [this](uint32_t uid, wire::Message request, std::function<void(UnlockSocket::Reply)> reply) {
         Secret pin(request.get(wire::Tag::Pin));
         if (request.is(wire::Type::Login)) {
-            m_logins.insert(m_worker.login(uid, std::move(pin)), {uid, std::move(reply)});
+            login({uid, std::move(reply), std::move(pin)});
         } else if (request.is(wire::Type::ChangePin)) {
             m_worker.run(
                 this,
@@ -553,6 +648,15 @@ UnlockSocket::IsLockScreen Service::lockScreenCheck() const
         const Fd process(int(syscall(SYS_pidfd_open, peer.pid, 0)));
         return process && identity::matches(identity::executableOf(peer.pid, process.get()), patterns);
     };
+}
+
+void Service::login(Login login)
+{
+    Secret text = std::move(login.text);
+    login.text = m_starting ? text.clone() : Secret();
+    const uint32_t uid = login.uid;
+    // the answer comes through the event loop, after this
+    m_logins.emplace(m_worker.login(uid, std::move(text)), std::move(login));
 }
 
 void Service::loginAnswered(uint32_t uid, const Answer &answer)
@@ -620,6 +724,11 @@ void Service::lockScreenState(const QDBusMessage &message)
         const auto it = m_lockScreens.find(caller.uid);
         const bool known = it != m_lockScreens.end();
         const qint64 left = known ? it->second.lockedOut.remainingTime() : 0;
+        // someone looks at the lock screen now: it should not ask for the code because of what was true some seconds ago
+        if (known && it->second.codeNeeded && !left && it->second.nextProbe.hasExpired()) {
+            it->second.nextProbe.setRemainingTime(1000);
+            updateCodeNeeded(caller.uid, true);
+        }
         reply(call, {QVariantMap{{u"locked-out"_s, uint((left + 999) / 1000)}, {u"code-needed"_s, known && it->second.codeNeeded}}});
     });
 }

@@ -213,6 +213,36 @@ for _ in range(3):
     process.wait()
 print("ok     login during a crash")
 
+# a device whose backend lacks its files: "Try Again" starts the one unit that gets them, and tells how it went
+FILES = "/run/test-files"
+settings = Process(install("plasma-settings"), 1000)
+
+
+def unit(command):
+    with open("/run/systemd/system/test-files.service", "w") as file:
+        file.write(f"[Service]\nType=oneshot\nExecStart={command}\n")
+    run("systemctl", "daemon-reload")
+
+
+os.makedirs("/etc/keyhold/conf.d", exist_ok=True)
+with open("/etc/keyhold/conf.d/50-test.conf", "w") as file:
+    file.write(f"Backend=software\nBackendFiles={FILES}\nBackendUnit=test-files.service\n")
+run("systemctl", "restart", "keyhold.service")
+equal(settings.setting("TryBackend")["result"], [False], "there is no such unit")
+unit("/bin/false")
+equal(settings.setting("TryBackend")["result"], [False], "it finds nothing")
+unit(f"/bin/sh -c 'sleep 1; touch {FILES}'")
+equal(settings.setting("TryBackend")["result"], [True], "it gets them")
+begin = time.monotonic()
+equal(settings.setting("TryBackend")["result"], [True])
+check(time.monotonic() - begin < 1, "it is not started while the files are there")
+settings.close()
+os.unlink("/etc/keyhold/conf.d/50-test.conf")
+os.unlink(FILES)
+run("systemctl", "restart", "keyhold.service")
+equal(login("2222"), 0)
+print("ok     files fetched by a unit")
+
 # another process of the update: the module is gone, its lines are not
 module = run("sh", "-c", "ls /usr/lib/*/security/pam_keyhold.so").stdout.strip()
 os.rename(module, module + ".away")

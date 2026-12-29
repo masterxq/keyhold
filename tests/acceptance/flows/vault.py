@@ -3,6 +3,7 @@
 import os
 import re
 import subprocess
+import threading
 import time
 
 from case import case, error, expect, ok, wait_until
@@ -291,7 +292,7 @@ def hardware_silent(bench):
     p.open_keypad(letters=True)
     if not p.letters():
         p.enter_pin(PIN)
-    expect(p.lock_screen_says(p.words("cannot-check"), 10), "the lock screen says that the PIN cannot be checked and asks for the code")
+    expect(p.lock_screen_says(p.words("cannot-check"), 20), "the lock screen says that the PIN cannot be checked and asks for the code")
     p.screenshot("LOCK-5")
     bench.note("the code took %.1f s" % p.unlock_with_code())
     r = ok(waiting, "the wallet opens with the code", 10)
@@ -326,7 +327,11 @@ def app_asks_code(bench):
         expect(ok(job, "the code approves", 15)["key"] == key, "it is the same key")
 
 
-@case("F15-comes-back", "After an outage, or several, the PIN is valid as before, and no page asks for anything",
+def told_silent(p):
+    return [n for n in p.notifications() if p.words("chip-silent").search(n.get("summary", "") + n.get("body", ""))]
+
+
+@case("F15-comes-back", "After an outage, or several, the PIN is valid as before; one notification tells of it, and no page asks for anything",
       ["old-pin-forgotten", "page-while-silent"], seconds=150)
 def comes_back(bench):
     p = bench.unlocked_phone()
@@ -340,6 +345,8 @@ def comes_back(bench):
         p.lock()
         p.unlock_with_code()
         time.sleep(2)
+        if "ui" not in STANDIN:
+            expect(len(told_silent(p)) == 1, "one notification for each start, however often the code is needed", p.notifications())
         p.hardware("tee on")
         p.reboot() if restart else p.lock()
         p.unlock()
@@ -349,7 +356,77 @@ def comes_back(bench):
         job = p.start(GET)
         p.prompt_pin(PIN)
         expect(ok(job, "the PIN approves again", 10)["key"] == key, "nothing was lost")
+    if "ui" in STANDIN:
+        p.expect_calm(["acceptance", "standin"])
+        return
+    expect(len(p.notifications()) == len(told_silent(p)) == 1, "nothing else was told", p.notifications())
+
+
+@case("F15-told", "The chip is silent: a notification says so after the unlock with the code, and leads to the settings", needs="ui",
+      seconds=80, languages=BOTH)
+def told(bench):
+    p = bench.unlocked_phone()
+    p.hardware("tee off")
+    p.reboot()
+    p.unlock_with_code()
+    wait_until(lambda: told_silent(p), 5, 0.2, "a notification tells it")
+    time.sleep(0.7)
+    p.screenshot("NOTE-1")
+    # the window of the notifications is wider than the screen and begins left of it
+    window = [w for w in p.call("windows") if w["kind"] == "notification"][0]
+    button = [n for n in p.screen("plasmashell") if n["role"] == "button" and p.words("security-row").search(n["name"])][0]["rect"]
+    p.tap_on([button[0] + window["x"], button[1] + window["y"], *button[2:]])
+    wait_until(lambda: any(p.words("leave-chip").search(n["name"]) for n in p.screen("plasma-settings")), 20, 0.3, "the page of the settings opens")
+    p.screenshot("SET-7")
+
+
+@case("F15-starts-late", "The chip answers only 10 s after keyhold: whoever types the PIN before waits a moment and is not asked for the code",
+      needs="ui", seconds=80, languages=BOTH)
+def starts_late(bench):
+    p = bench.unlocked_phone()
+    p.reboot()
+    p.hardware("tee off")
+    p.service("restart")
+    begin = time.monotonic()
+    timer = threading.Timer(10, lambda: p.hardware("tee on"))
+    timer.start()
+    p.enter_pin(PIN)
+    typed = time.monotonic() - begin
+    expect(typed < 9, "bench: the PIN is typed before the chip answers", typed)
+    while p.locked():
+        expect(not p.letters(), "nobody asks for the code")
+        expect(time.monotonic() - begin < 17, "the PIN unlocks once the chip answers")
+        time.sleep(0.2)
+    timer.join()
+    bench.note("typed after %.1f s, unlocked after %.1f s" % (typed, time.monotonic() - begin))
+    time.sleep(2)
     p.expect_calm(["acceptance", "standin"])
+
+
+@case("F15-backend-gone", "The part of the device for the chip is not installed any more: the lock screen says that the code helps, and it does",
+      needs="ui", seconds=80, languages=BOTH)
+def backend_gone(bench):
+    p = bench.unlocked_phone()
+    key = create(p)
+    p.root("systemctl disable --now keyhold-simulator.service; rm /etc/systemd/system/keyhold-simulator.service; sed -i /^Backend=/d /etc/keyhold/keyhold.conf")
+    # the switches of the simulator are gone with it
+    p.switches.clear()
+    p.reboot()
+    p.open_keypad()
+    begin = time.monotonic()
+    p.enter_pin(PIN)
+    wait_until(p.letters, 25, 0.2, "the code is asked for")
+    bench.note("asked for after %.1f s" % (time.monotonic() - begin))
+    expect(p.lock_screen_says(p.words("cannot-check"), 2), "the lock screen says that the PIN cannot be checked")
+    expect(p.lock_screen_says(p.words("recovery"), 2), "and that the recovery code is wanted")
+    time.sleep(0.7)
+    p.screenshot("LOCK-5-gone")
+    p.unlock_with_code()
+    time.sleep(1)
+    job = p.start(GET)
+    p.type_into(p.words("recovery"), p.code)
+    p.call("key", "Return")
+    expect(ok(job, "the code approves", 15)["key"] == key, "it is the same key")
 
 
 @case("F15-no-changes", "While the hardware is silent: no new keys, no new PIN, and the page says so in plain words",
@@ -363,6 +440,9 @@ def no_changes(bench):
     p.no_prompt()
     r = p.settings("ChangePin", PIN, "5678")
     expect(r["result"] == "error" and r["error"] == "Unavailable", "the PIN cannot be changed", r)
+    # the notification covers the upper fields for some seconds, and a tap there would be one on it
+    wait_until(lambda: not any(p.words("security-row").search(n["name"]) for n in p.screen("plasmashell")), 15, 0.3,
+               "the notification leaves the screen")
     p.open_page("change-pin")
     p.field(p.words("old-pin"), 10)
     for name, text in (("old-pin", PIN), ("new-pin", "5678"), ("again", "5678")):
@@ -561,7 +641,7 @@ def large_font(bench):
     p.open_keypad(letters=True)
     if not p.letters():
         p.enter_pin(PIN)
-    wait_until(p.letters, 12, 0.2, "the lock screen asks for the code")
+    wait_until(p.letters, 20, 0.2, "the lock screen asks for the code")
     p.screenshot("LOCK-5")
     p.expect_fits("kscreenlocker_greet")
     p.unlock_with_code()

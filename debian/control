@@ -11,7 +11,7 @@ Rules-Requires-Root: no
 Package: keyhold
 Architecture: any
 Depends: ${shlibs:Depends}, ${misc:Depends}, libpam-modules, libpam-runtime (>= 1.1.3-2)
-Recommends: qml6-module-io-github-masterxq-keyhold (= ${binary:Version})
+Recommends: qml6-module-io-github-masterxq-keyhold (= ${binary:Version}), polkitd
 # an earlier one asks nobody for the password, and the wallet stays open to everyone
 Breaks: kwallet6 (<< 6.32.0-1+pd1~)
 Description: wallet password and application keys released by the PIN of the account

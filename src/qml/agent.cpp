@@ -15,7 +15,7 @@ const QString Object = u"/io/github/masterxq/Keyhold1/Agent"_s;
 }
 
 Agent::Agent(QObject *parent)
-    : QObject(parent)
+    : Question(parent)
     , m_watcher(service::Name, QDBusConnection::systemBus(), QDBusServiceWatcher::WatchForOwnerChange)
 {
     // Window and request of an application that was just opened reach us on two ways,
@@ -53,16 +53,6 @@ void Agent::setActivePid(int pid)
     Q_EMIT activePidChanged();
     if (m_patience.isActive())
         decide(false);
-}
-
-bool Agent::active() const
-{
-    return m_active;
-}
-
-QVariantMap Agent::details() const
-{
-    return m_details;
 }
 
 bool Agent::Begin(const QString &prompt, const QVariantMap &details)

@@ -1,0 +1,40 @@
+# The helper of polkit a second time, beside the one that takes the PIN: it reads the rules of the lock screen for the
+# finger in the place of its own ones. Otherwise as polkit-agent-helper@.service.
+[Unit]
+Description=Fingerprint for questions of polkit
+Documentation=man:polkit(8)
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=@CMAKE_INSTALL_FULL_LIBEXECDIR@/keyhold/keyhold-connected /usr/lib/polkit-1/polkit-agent-helper-1 --socket-activated
+BindReadOnlyPaths=/etc/pam.d/kde-fingerprint:/usr/lib/pam.d/polkit-1
+SuccessExitStatus=2
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=10min
+# not hidden: the rules look in /run/user whether the PIN was entered since the start
+ProtectHome=read-only
+ProtectSystem=strict
+DevicePolicy=closed
+LimitMEMLOCK=0
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectKernelTunables=yes
+ProtectClock=yes
+ProtectHostname=yes
+RemoveIPC=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+UMask=0077

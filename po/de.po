@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: keyhold\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 09:46+0100\n"
+"POT-Creation-Date: 2026-12-30 08:03+0100\n"
 "Language: de\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -33,6 +33,69 @@ msgstr "Die PIN braucht mindestens %d Zeichen."
 
 msgid "The PIN cannot be changed right now."
 msgstr "Die PIN kann gerade nicht geändert werden."
+
+msgid "Install software"
+msgstr "Software installieren"
+
+msgid "Install software from an unknown source"
+msgstr "Software aus unbekannter Quelle installieren"
+
+msgid "Remove software"
+msgstr "Software entfernen"
+
+msgid "Repair an installation that was interrupted"
+msgstr "Eine unterbrochene Installation reparieren"
+
+msgid "Change where software comes from"
+msgstr "Ändern, woher Software kommt"
+
+msgid "Trust a new source of software"
+msgstr "Einer neuen Softwarequelle vertrauen"
+
+msgid "Update the software of the phone"
+msgstr "Die Software des Telefons aktualisieren"
+
+msgid "Stop an installation that another app started"
+msgstr "Eine Installation abbrechen, die eine andere App gestartet hat"
+
+msgid "Add or delete a fingerprint"
+msgstr "Einen Fingerabdruck hinzufügen oder löschen"
+
+msgid "Change date and time"
+msgstr "Datum und Uhrzeit ändern"
+
+msgid "Change the time zone"
+msgstr "Die Zeitzone ändern"
+
+msgid "Change the language of the system"
+msgstr "Die Sprache des Systems ändern"
+
+msgid "Change how far the battery is charged"
+msgstr "Ändern, wie weit der Akku geladen wird"
+
+msgid "Run “%1” as the user %2"
+msgstr "„%1“ als Benutzer %2 ausführen"
+
+msgid "Run “%1” with full rights over the system"
+msgstr "„%1“ mit vollen Systemrechten ausführen"
+
+msgid "Change something in the system"
+msgstr "Etwas am System ändern"
+
+msgid "unknown"
+msgstr "unbekannt"
+
+msgid "Program: %1"
+msgstr "Programm: %1"
+
+msgid "Action: %1"
+msgstr "Aktion: %1"
+
+msgid "Rights: the command itself gets them."
+msgstr "Rechte: Der Befehl selbst bekommt sie."
+
+msgid "Rights: only this action. A service of the system does it, the app itself gets no rights."
+msgstr "Rechte: nur diese eine Aktion. Ein Systemdienst führt sie aus, die App selbst bekommt keine Rechte."
 
 msgid "Checking the security chip…"
 msgstr "Sicherheitschip wird geprüft…"
@@ -166,8 +229,14 @@ msgstr "Nicht erkannt, noch einmal"
 msgid "Wrong PIN"
 msgstr "Falsche PIN"
 
+msgid "That did not work. Try again later."
+msgstr "Das hat nicht geklappt. Versuche es später noch einmal."
+
 msgid "The application wants to delete its key."
 msgstr "Die App möchte ihren Schlüssel löschen."
+
+msgid "Details"
+msgstr "Details"
 
 msgid "PIN"
 msgstr "PIN"
@@ -288,6 +357,12 @@ msgstr "Erstellt am %1"
 msgid "The recovery code gets you back in when you forget the PIN or the phone has a defect."
 msgstr "Mit dem Wiederherstellungscode kommst du wieder an deine Daten, wenn du die PIN vergisst oder das Telefon einen Defekt hat."
 
+msgid "System"
+msgstr "System"
+
+msgid "This needs the PIN, a fingerprint is not enough."
+msgstr "Dafür ist die PIN nötig, ein Fingerabdruck reicht nicht."
+
 msgid "The security chip does not answer"
 msgstr "Der Sicherheitschip antwortet nicht"
 
@@ -359,9 +434,6 @@ msgstr "Es wurde nichts geändert. Der Sicherheitschip funktioniert wieder, geh 
 
 msgid "There is no recovery code yet."
 msgstr "Es gibt noch keinen Wiederherstellungscode."
-
-msgid "That did not work. Try again later."
-msgstr "Das hat nicht geklappt. Versuche es später noch einmal."
 
 msgid "%1 second"
 msgid_plural "%1 seconds"

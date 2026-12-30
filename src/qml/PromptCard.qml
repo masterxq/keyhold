@@ -8,7 +8,7 @@ import org.kde.kirigami as Kirigami
 FocusScope {
     id: root
 
-    required property Agent agent
+    required property Question agent
     property bool wide: false
 
     readonly property var details: agent.details
@@ -18,6 +18,7 @@ FocusScope {
     property bool pinWanted: false
     readonly property bool letters: PinInput.letters
     property bool checking: false
+    property bool explained: false // what is asked in the words of the system
     property string typed
     property string error
     property int secondsLeft: 0
@@ -31,6 +32,12 @@ FocusScope {
         if (mode === "finger") {
             return i18nd("keyhold", "Touch the fingerprint sensor");
         }
+        if (details["finger-text"]) {
+            return details["finger-text"]; // it worked at first
+        }
+        if (details["pin-hint"]) {
+            return details["pin-hint"];
+        }
         switch (details["finger-hint"]) {
         case "first-pin":
             return i18nd("keyhold", "Enter the PIN once. After that your fingerprint works.");
@@ -43,7 +50,7 @@ FocusScope {
     }
 
     function begin(): void {
-        pinWanted = checking = false;
+        pinWanted = checking = explained = false;
         typed = error = "";
         textField.clear();
         secondsLeft = 0;
@@ -105,6 +112,9 @@ FocusScope {
             case "pin-wrong":
                 root.error = root.mode === "code" ? i18nd("keyhold", "This is not the right recovery code.") : i18nd("keyhold", "Wrong PIN");
                 shake.restart();
+                break;
+            case "failed":
+                root.error = i18nd("keyhold", "That did not work. Try again later.");
                 break;
             case "locked-out":
                 root.secondsLeft = seconds;
@@ -200,6 +210,24 @@ FocusScope {
                 color: Kirigami.Theme.disabledTextColor
                 visible: root.details["action"] === "delete"
                 text: i18nd("keyhold", "The application wants to delete its key.")
+            }
+
+            // for polkit: who asks for what exactly
+            QQC2.ToolButton {
+                Layout.alignment: Qt.AlignHCenter
+                visible: !!root.details["about"]
+                focusPolicy: Qt.NoFocus
+                icon.name: root.explained ? "arrow-up-symbolic" : "arrow-down-symbolic"
+                text: i18nd("keyhold", "Details")
+                onClicked: root.explained = !root.explained
+            }
+            QQC2.Label {
+                Layout.fillWidth: true
+                visible: root.explained && !!root.details["about"]
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                font: Kirigami.Theme.smallFont
+                text: root.details["about"] ?? ""
             }
 
             Item {

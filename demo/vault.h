@@ -4,6 +4,7 @@
 
 #include <QByteArray>
 #include <QObject>
+#include <QStringList>
 
 #include <functional>
 
@@ -41,6 +42,8 @@ public:
     void storeKey(const QString &name, const QByteArray &key, const Answer &answer);
     void getKey(const QString &name, const QString &reason, const Answer &answer);
     void deleteKey(const QString &name, const Answer &answer);
+    /// The names of the keys of this application; asks nothing.
+    void listKeys(const std::function<void(Error error, QStringList names)> &answer);
     /// Takes the open request back
     void cancel();
 

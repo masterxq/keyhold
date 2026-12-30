@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "vault.h"
 
+#include <QDBusArgument>
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
@@ -106,6 +107,33 @@ void Vault::getKey(const QString &name, const QString &reason, const Answer &ans
 void Vault::deleteKey(const QString &name, const Answer &answer)
 {
     call(QStringLiteral("DeleteKey"), {name}, {}, answer);
+}
+
+void Vault::listKeys(const std::function<void(Error error, QStringList names)> &answer)
+{
+    const QDBusMessage message = QDBusMessage::createMethodCall(Service, Path, Service, QStringLiteral("ListKeys"));
+    auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(message), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [watcher, answer] {
+        watcher->deleteLater();
+        const QDBusMessage reply = watcher->reply();
+        if (reply.type() != QDBusMessage::ReplyMessage) {
+            answer(errorOf(reply), {});
+            return;
+        }
+        QStringList names;
+        const auto keys = reply.arguments().value(0).value<QDBusArgument>();
+        keys.beginArray();
+        while (!keys.atEnd()) {
+            QString name;
+            QVariantMap details;
+            keys.beginStructure();
+            keys >> name >> details;
+            keys.endStructure();
+            names << name;
+        }
+        keys.endArray();
+        answer(None, names);
+    });
 }
 
 void Vault::cancel()

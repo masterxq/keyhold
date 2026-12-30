@@ -113,10 +113,11 @@ application with a vault and approvals takes two keys and needs no approval for 
 
 Do it in this order, and no crash costs data or leaves a question behind:
 
-1. Make the key from the random numbers of the system. Encrypt, and write the file under a temporary name. Sync the file.
-2. `StoreKey`. Success means that the key is on the disk for good.
-3. Rename the file and sync its folder. Only now tell anyone else, a server above all, that you are set up.
-4. At the next start, with a temporary file but no final one, ask `ListKeys`: the key is there, go on with 3. It is not, throw
+1. `ListKeys`: there must be no key of this name yet. If there is one and you have no data, take it with `GetKey`.
+2. Make the key from the random numbers of the system. Encrypt, and write the file under a temporary name. Sync the file.
+3. `StoreKey`. Success means that the key is on the disk for good.
+4. Rename the file and sync its folder. Only now tell anyone else, a server above all, that you are set up.
+5. At the next start, with a temporary file but no final one, ask `ListKeys`: the key is there, go on with 4. It is not, throw
    the file away and begin again. `Unavailable`, or no answer at all, does not mean that nothing was stored: look there as well.
 
 - Ask `GetCapabilities` for `store-key` before. Without it, or while it is false (an older version, or no PIN since the update),

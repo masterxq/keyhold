@@ -9,6 +9,7 @@ token. The logic, `TeeBackend`, is the one the [simulator](simulator.md) runs; t
 | | keyhold | the package of the device |
 |---|---|---|
 | Keymaster 4.0 or 4.1 (HIDL) | is the service manager of a binder device and talks to the HAL | starts the HAL, which registers there |
+| or any other Keymaster | a client of a socket | a program that talks to the trusted environment, behind the socket |
 | Gatekeeper | a client of a socket | a program that has the library of the manufacturer loaded, behind the socket |
 | finger sensor | a client of a socket | the program that owns the sensor and serves the lock screen too |
 
@@ -17,6 +18,7 @@ Everything is told by the environment of `keyhold-android-tee`, in a drop-in of 
 | Variable | Default | |
 |---|---|---|
 | `KEYHOLD_BINDER` | `/dev/hwbinder` | a binder device whose service manager is still free. The HAL has to see it as `/dev/hwbinder` |
+| `KEYHOLD_KEYMASTER` | | the socket of a Keymaster. With it no binder device is used, and what is said below about the HAL and the binder device does not apply |
 | `KEYHOLD_GATEKEEPER` | `/run/keyhold-tee/gatekeeper.sock` | |
 | `KEYHOLD_FINGER` | `/run/keyhold-tee/finger.sock` | nothing there: the finger sensor does not answer, the PIN works |
 
@@ -39,7 +41,7 @@ backend by itself.
 
 ## Sockets
 
-Both `SOCK_SEQPACKET`, one message per packet, for root only.
+All `SOCK_SEQPACKET`, one message per packet, for root only.
 
 **Gatekeeper**, numbers little endian:
 
@@ -55,6 +57,23 @@ The code is the one of the Gatekeeper module: 0, milliseconds to wait (greater t
 called wrong for -1 alone. An enrolment comes without an old password, always. User numbers begin at `0x5fffffff`, far away from the
 ones Android has given out, and stay the same: two places for each account, each with the PIN and a known text that tells a wrong
 PIN from a Gatekeeper that lost its memory, and one number to see whether Gatekeeper works at all.
+
+**Keymaster**, numbers little endian:
+
+| Request: command (4), then | Reply: code (4, signed), with 0 then |
+|---|---|
+| 1 hardware | nothing: keys are kept in the trusted environment |
+| 2 import key: kind of proof (4: 1 PIN, 2 finger), secure user id (8), key (32) | blob |
+| 3 upgrade key: blob | blob |
+| 4 begin: nonce (12), blob | operation (8), not 0 |
+| 5 finish: operation (8), authentication token (69), ciphertext with its tag (16) | plain text |
+| 6 abort: operation (8) | nothing |
+
+The code is the one of Keymaster, or 1 for no answer. The keys are AES-256 for GCM with a tag of 128 bit and the nonce of the
+caller, to decrypt only, bound to the secure user id and the kind of proof, without a time limit: `finish` takes only a token
+whose challenge is the operation, otherwise -26. A blob that is damaged, also in its length, is -33 and the connection goes on: this
+is what tells a key that is lost from a Keymaster that is away. keyhold has one connection and several operations on it, which
+end with it. After -62 the blob is upgraded for this use only, and the earlier one has to stay good.
 
 **Finger sensor**, text:
 

@@ -93,7 +93,7 @@ target_link_libraries(keyholdtee PUBLIC keyholdbackend)
 
 # the same over the HALs of a real one
 add_library(keyholdandroid STATIC src/tee/android/hwbinder.cpp src/tee/android/keymaster.cpp src/tee/android/gatekeeper.cpp
-            src/tee/android/finger.cpp)
+            src/tee/android/keymastersocket.cpp src/tee/android/finger.cpp)
 target_include_directories(keyholdandroid PUBLIC src/tee/android)
 target_link_libraries(keyholdandroid PUBLIC keyholdtee)
 add_executable(keyhold-android-tee src/tee/android/main.cpp)

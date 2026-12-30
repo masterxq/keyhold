@@ -18,6 +18,14 @@ def shows(p, *words, seconds=15):
         expect(p.says(p.words(name), seconds), "the screen says: " + name, p.texts())
 
 
+def dead_chip(bench, p):
+    """The service gives a chip time after its start; before that nothing calls it dead, and the first setup asks for a PIN."""
+    p.hardware("tee off")
+    if p.status()["starting"]:
+        bench.note("waited for the start")
+    wait_until(lambda: not p.status()["starting"], 25, 0.3, "the service gives the chip up")
+
+
 def not_offered(p, *words):
     for name in words:
         found = [n["name"] for n in p.screen() if n["rect"] and n["rect"][2] > 0 and p.words(name).search(n["name"])]
@@ -110,7 +118,7 @@ def missing(bench):
       needs="ui", seconds=120, languages=BOTH)
 def wizard(bench):
     p = bench.phone(prepare=["passwd -d phone", "sed -i s/LockOnStart=true/LockOnStart=false/ /etc/xdg/kscreenlockerrc"], set_up=False, session=False)
-    p.hardware("tee off")
+    dead_chip(bench, p)
     start_wizard(p)
     next_until(p, lambda: p.says(p.words("leave-chip"), 0), "the first setup never says that the chip does not work")
     shows(p, "chip-dead")
@@ -138,7 +146,7 @@ def wizard(bench):
       needs="ui", seconds=90, languages=BOTH)
 def wizard_next(bench):
     p = bench.phone(set_up=False, session=False)
-    p.hardware("tee off")
+    dead_chip(bench, p)
     start_wizard(p)
     p.unlock()
     next_until(p, lambda: p.says(p.words("leave-chip"), 0), "the first setup never says that the chip does not work")

@@ -67,6 +67,13 @@ add_executable(keyholdctl src/ctl/main.cpp)
 target_link_libraries(keyholdctl PRIVATE keyholdstore Qt6::DBus)
 install(TARGETS keyholdctl DESTINATION ${CMAKE_INSTALL_BINDIR})
 
+# for questions of polkit: which program asks, and the finger beside the PIN
+add_executable(keyhold-program src/polkit/program.cpp src/daemon/identity.cpp)
+target_include_directories(keyhold-program PRIVATE src/daemon)
+target_link_libraries(keyhold-program PRIVATE keyholdcommon)
+add_executable(keyhold-connected src/polkit/connected.cpp)
+install(TARGETS keyhold-program keyhold-connected DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/keyhold)
+
 # programs of the session that wait for the first unlock
 foreach(program keyhold-autostart-generator:generator keyhold-first-unlock:release)
     string(REPLACE ":" ";" program ${program})
@@ -136,11 +143,11 @@ endif()
 # what a shell, a lock screen and settings need, as QML module: nothing in them depends on keyhold when it is built
 option(QML_MODULE "The QML module io.github.masterxq.keyhold" ON)
 if(QML_MODULE)
-    find_package(Qt6 6.8 REQUIRED COMPONENTS Quick)
+    find_package(Qt6 6.8 REQUIRED COMPONENTS Network Quick)
     qt_policy(SET QTP0001 NEW)
     qt_policy(SET QTP0004 NEW)
-    set_source_files_properties(src/qml/Texts.qml src/qml/PinInput.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
-    set(QML_FILES Shell Texts PromptWindow PromptCard PromptKeypad PageWindow CodeView CodeField LockScreen PinField PinInput KeyboardOpener NewPinForm Buttons SecurityView SecurityPage ChipWarning ChipButtons)
+    set_source_files_properties(src/qml/Texts.qml src/qml/Actions.qml src/qml/PinInput.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+    set(QML_FILES Shell Texts Actions PromptWindow PromptCard PromptKeypad PageWindow CodeView CodeField LockScreen PinField PinInput KeyboardOpener NewPinForm Buttons SecurityView SecurityPage ChipWarning ChipButtons)
     foreach(file ${QML_FILES})
         list(APPEND QML_PATHS src/qml/${file}.qml)
         set_source_files_properties(src/qml/${file}.qml PROPERTIES QT_RESOURCE_ALIAS ${file}.qml)
@@ -149,9 +156,11 @@ if(QML_MODULE)
                       OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/qml/io/github/masterxq/keyhold
                       SOURCES src/qml/agent.cpp src/qml/agent.h src/qml/settings.cpp src/qml/settings.h src/qml/lockstate.cpp
                       src/qml/lockstate.h src/qml/service.cpp src/qml/service.h
+                      src/qml/question.h src/qml/polkitagent.cpp src/qml/polkitagent.h src/qml/polkithelper.cpp
+                      src/qml/polkithelper.h
                       QML_FILES ${QML_PATHS})
     target_include_directories(keyholdqml PRIVATE src/qml)
-    target_link_libraries(keyholdqml PRIVATE Qt6::DBus Qt6::Quick)
+    target_link_libraries(keyholdqml PRIVATE Qt6::DBus Qt6::Network Qt6::Quick PkgConfig::SYSTEMD)
     set(QML_DIR ${QT6_INSTALL_QML}/io/github/masterxq/keyhold)
     if(NOT IS_ABSOLUTE ${QML_DIR})
         set(QML_DIR ${QT6_INSTALL_PREFIX}/${QML_DIR})
@@ -159,6 +168,7 @@ if(QML_MODULE)
     install(TARGETS keyholdqml DESTINATION ${QML_DIR})
     install(FILES ${CMAKE_BINARY_DIR}/qml/io/github/masterxq/keyhold/qmldir
                   ${CMAKE_BINARY_DIR}/qml/io/github/masterxq/keyhold/keyholdqml.qmltypes DESTINATION ${QML_DIR})
+    install(FILES data/polkit-agent/keyhold.conf DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/systemd/user/plasma-polkit-agent.service.d)
     # a step of the initial setup of Plasma Mobile
     install(DIRECTORY data/initialstart/ DESTINATION
             ${CMAKE_INSTALL_DATADIR}/plasma/mobileinitialstart/io.github.masterxq.keyhold.initialstart)
@@ -190,11 +200,11 @@ foreach(language de)
 endforeach()
 
 set(UNIT_DIR ${CMAKE_INSTALL_PREFIX}/lib/systemd/system)
-foreach(unit keyhold.service keyhold-account@.service keyhold-software.service keyhold-android-tee.service)
+foreach(unit keyhold.service keyhold-account@.service keyhold-program@.service keyhold-finger@.service keyhold-software.service keyhold-android-tee.service)
     configure_file(data/${unit}.in ${unit} @ONLY)
     install(FILES ${CMAKE_CURRENT_BINARY_DIR}/${unit} DESTINATION ${UNIT_DIR})
 endforeach()
-install(FILES data/keyhold.socket data/keyhold-account.socket data/keyhold-software.socket data/keyhold-android-tee.socket DESTINATION ${UNIT_DIR})
+install(FILES data/keyhold.socket data/keyhold-account.socket data/keyhold-program.socket data/keyhold-finger.socket data/keyhold-software.socket data/keyhold-android-tee.socket DESTINATION ${UNIT_DIR})
 configure_file(data/keyhold-first-unlock.service.in keyhold-first-unlock.service @ONLY)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/keyhold-first-unlock.service DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/systemd/user)
 install(FILES data/autostart.conf DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/keyhold/autostart.d RENAME 10-default.conf)

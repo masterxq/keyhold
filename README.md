@@ -17,6 +17,7 @@ In development. Runs on Debian testing with Plasma 6.
 
 - [applications.md](docs/applications.md): a key for your application, with a complete example
 - [interfaces.md](docs/interfaces.md): the parts and their contract
+- [polkit.md](docs/polkit.md): the prompt for polkit on a phone, and how a rule learns which program asks
 - [autostart.md](docs/autostart.md): programs that wait for the first unlock, and the list of those that do not
 - [store.md](docs/store.md): the file format, and recovering by hand
 - [backend.md](docs/backend.md): the backend protocol, and how to add a backend

@@ -1,0 +1,14 @@
+[Unit]
+Description=Which program a process runs, for the rules of polkit
+ConditionPathExists=/usr/lib/polkit-1/polkitd
+
+[Socket]
+ListenSequentialPacket=/run/keyhold/program.sock
+SocketUser=polkitd
+SocketMode=0600
+Accept=yes
+MaxConnections=8
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=sockets.target

@@ -2,7 +2,9 @@ etc
 usr/bin/keyholdctl
 usr/lib/*/security
 usr/lib/keyhold
-usr/lib/systemd
+usr/lib/systemd/system
+usr/lib/systemd/user/*.service
+usr/lib/systemd/user-generators
 usr/lib/tmpfiles.d
 usr/libexec
 usr/share/dbus-1

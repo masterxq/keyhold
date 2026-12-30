@@ -14,9 +14,10 @@ Item {
     // a key of the prompt was pressed, for haptic feedback
     signal keyPressed()
     // the prompt is above an application; back in the navigation bar closes it
-    readonly property bool promptOpen: promptAgent.active
+    readonly property bool promptOpen: promptAgent.active || polkitAgent.active
     function closePrompt(): void {
         promptAgent.cancel();
+        polkitAgent.cancel();
     }
 
     Agent {
@@ -24,6 +25,32 @@ Item {
         // not only a binding: the process id of a new window may come after the window
         activePid: tasks.pidOf(tasks.activeTask)
         onLooking: activePid = Qt.binding(() => tasks.pidOf(tasks.activeTask))
+    }
+
+    // ---- questions of polkit, on a phone
+    PolkitAgent {
+        id: polkitAgent
+        locked: root.locked
+        onAsked: {
+            const window = tasks.windowOf(details["pid"]);
+            describe({
+                "app-name": window ? tasks.data(window, TaskManager.AbstractTasksModel.AppName) : i18nd("keyhold", "System"),
+                "icon": window ? tasks.data(window, Qt.DecorationRole) : "preferences-system",
+                "reason": Actions.purpose(details),
+                "pin-hint": details["pin-only"] ? i18nd("keyhold", "This needs the PIN, a fingerprint is not enough.") : "",
+                "about": Actions.about(details)
+            });
+        }
+    }
+    Loader {
+        id: polkitPrompt
+        property bool wanted: polkitAgent.active
+        onWantedChanged: if (wanted) active = true
+        active: false
+        sourceComponent: PromptWindow {
+            agent: polkitAgent
+            onKeyPressed: root.keyPressed()
+        }
     }
 
     // ---- which application is in front
@@ -37,6 +64,15 @@ Item {
 
         function pidOf(index: var): int {
             return index.valid ? data(index, TaskManager.AbstractTasksModel.AppPid) ?? 0 : 0;
+        }
+        function windowOf(pid: int): var {
+            for (let i = 0; i < count; i++) {
+                const index = makeModelIndex(i);
+                if (pid !== 0 && pidOf(index) === pid) {
+                    return index;
+                }
+            }
+            return null;
         }
         // the prompt has the focus now, so the window of the application is not the active one
         function follow(): void {

@@ -1,0 +1,22 @@
+[Unit]
+Description=Which program a process runs, for the rules of polkit
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=@CMAKE_INSTALL_FULL_LIBEXECDIR@/keyhold/keyhold-program
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+RuntimeMaxSec=10
+# reads links in /proc of other users, and files wherever they are
+CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+ProtectSystem=strict
+NoNewPrivileges=yes
+PrivateNetwork=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_UNIX
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service

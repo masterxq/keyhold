@@ -8,7 +8,7 @@ import org.kde.layershell as LayerShell
 Window {
     id: root
 
-    required property Agent agent
+    required property Question agent
     // the card over the whole screen instead of the lower part
     property bool fullScreen: false
     property real shown: agent.active ? 1 : 0

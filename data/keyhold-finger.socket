@@ -1,0 +1,16 @@
+[Unit]
+Description=Fingerprint for questions of polkit
+Documentation=man:polkit(8)
+# the rules for the finger are those of the lock screen
+ConditionPathExists=/etc/pam.d/kde-fingerprint
+ConditionPathExists=/usr/lib/pam.d/polkit-1
+
+[Socket]
+ListenStream=/run/keyhold/finger.sock
+SocketMode=0666
+Accept=yes
+MaxConnections=8
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=sockets.target

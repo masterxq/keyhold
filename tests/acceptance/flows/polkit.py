@@ -136,7 +136,9 @@ def lockout(bench):
     ask(p)
     for _ in range(5):
         p.prompt_pin("0000")
-        time.sleep(1.5)
+        time.sleep(0.5)
+        wait_until(lambda: "polkit-agent-helper@" not in helpers(p), 10, 0.1, "the PIN is checked")  # digits typed before that are lost
+        time.sleep(0.7)
         if p.prompt_says(p.words("seconds"), 0.5):
             break
     expect(p.prompt_says(p.words("seconds"), 3), "the prompt shows the waiting time")

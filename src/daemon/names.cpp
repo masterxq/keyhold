@@ -54,6 +54,8 @@ QString errorName(Result result)
         return ErrorPrefix + u"Unsupported"_s;
     case Result::ChipWorks:
         return ErrorPrefix + u"ChipWorks"_s;
+    case Result::TooMany:
+        return ErrorPrefix + u"TooMany"_s;
     }
     return ErrorPrefix + u"Unavailable"_s;
 }
@@ -84,6 +86,8 @@ static QString textOf(Result result)
                "See pam_keyhold.so in /etc/pam.d/common-auth and pam-auth-update --force"_s;
     case Result::ChipWorks:
         return u"The backend of this device works, so nothing leaves it"_s;
+    case Result::TooMany:
+        return u"This application has too many keys"_s;
     default:
         return u"Not available right now"_s;
     }

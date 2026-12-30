@@ -49,6 +49,7 @@ public:
     // applications
     void keyRequest(const QDBusMessage &call, KeyRequest::Action action, const QString &name, const QString &reason,
                     const QVariantMap &options);
+    void storeKey(const QDBusMessage &call, const QString &name, const QDBusUnixFileDescriptor &key, const QVariantMap &options);
     void listKeys(const QDBusMessage &call);
     void capabilities(const QDBusMessage &call);
     void cancel(const QDBusMessage &call, const QString &cancellationId);

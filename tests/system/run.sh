@@ -1,5 +1,5 @@
 #!/bin/sh
-# run.sh BUILD-DIRECTORY [identity|wallet|prompt|settings|pam [TEST...]]: the system tests, each group in a container of its
+# run.sh BUILD-DIRECTORY [identity|wallet|prompt|store|settings|pam [TEST...]]: the system tests, each group in a container of its
 # own. The build directory is the one tests/container/run.sh filled. Mount namespaces need more than a container
 # usually has.
 set -u
@@ -19,9 +19,9 @@ if [ $# -gt 0 ]; then
 fi
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
-for name in identity wallet prompt settings pam; do
+for name in identity wallet prompt store settings pam; do
 	{ group $name > "$logs/$name" 2>&1 || touch "$logs/failed"; } &
 done
 wait
-cat "$logs/identity" "$logs/wallet" "$logs/prompt" "$logs/settings" "$logs/pam"
+cat "$logs/identity" "$logs/wallet" "$logs/prompt" "$logs/store" "$logs/settings" "$logs/pam"
 [ ! -e "$logs/failed" ]

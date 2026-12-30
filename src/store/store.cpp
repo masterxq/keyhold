@@ -14,6 +14,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <ctime>
 
@@ -86,6 +87,27 @@ Bytes contextOf(const std::string &app, const std::string &name)
     return {bytes.begin(), bytes.end()};
 }
 constexpr char WalletContext[] = "keyhold wallet";
+constexpr char IntakeContext[] = "keyhold intake";
+
+// the key and its place; a sealed box has no associated data
+std::optional<Secret> openSealed(const crypto::KeyPair &pair, const Key &entry)
+{
+    const auto plain = crypto::open(pair, entry.sealed);
+    const Bytes context = contextOf(entry.app, entry.name);
+    if (!plain || plain->size() != crypto::KeySize + context.size()
+        || !std::equal(context.begin(), context.end(), plain->data() + crypto::KeySize))
+        return {};
+    return Secret(View(plain->data(), crypto::KeySize));
+}
+
+std::optional<crypto::KeyPair> openIntake(const Secret &wrappingKey, const User &user)
+{
+    if (!user.intake)
+        return {};
+    auto secret = crypto::decrypt(wrappingKey, user.intake->box, view(IntakeContext));
+    auto pair = secret ? crypto::KeyPair::fromSecret(std::move(*secret)) : std::nullopt;
+    return pair && pair->publicKey == user.intake->publicKey ? std::move(pair) : std::nullopt;
+}
 }
 
 const Key *User::find(const std::string &app, const std::string &name) const
@@ -107,6 +129,44 @@ std::optional<Secret> openKey(const Secret &wrappingKey, const Key &entry)
     return crypto::decrypt(wrappingKey, entry.box, contextOf(entry.app, entry.name));
 }
 
+Bytes sealKey(const Intake &intake, const std::string &app, const std::string &name, const Secret &key)
+{
+    const Bytes context = contextOf(app, name);
+    Secret plain(key.size() + context.size());
+    std::copy_n(key.data(), key.size(), plain.data());
+    std::copy(context.begin(), context.end(), plain.data() + key.size());
+    return crypto::seal(intake.publicKey, plain);
+}
+
+bool settle(const Secret &wrappingKey, User &user)
+{
+    if (!openWallet(wrappingKey, user))
+        return false;
+    const auto pair = openIntake(wrappingKey, user);
+    bool changed = false;
+    for (Key &key : user.keys) {
+        if (key.sealed.empty())
+            continue;
+        const bool present = user.wrap && key.wrapId == user.wrap->id;
+        if (const auto secret = present && pair ? openSealed(*pair, key) : std::nullopt) {
+            key.box = boxKey(wrappingKey, key.app, key.name, *secret);
+        } else {
+            qCWarning(lcStore) << "the key" << key.name.c_str() << "of" << key.app.c_str() << "was stored but does not open";
+            key.box = std::move(key.sealed); // opens with nothing, as every lost one
+            if (present)
+                key.wrapId.clear();
+        }
+        key.sealed.clear();
+        changed = true;
+    }
+    if (!pair) {
+        const crypto::KeyPair fresh = crypto::KeyPair::random();
+        user.intake = Intake{fresh.publicKey, crypto::encrypt(wrappingKey, fresh.secret, view(IntakeContext))};
+        changed = true;
+    }
+    return changed;
+}
+
 Bytes boxWallet(const Secret &wrappingKey, const Secret &password)
 {
     return crypto::encrypt(wrappingKey, password, view(WalletContext));
@@ -119,7 +179,10 @@ std::optional<Secret> openWallet(const Secret &wrappingKey, const User &user)
 
 Bytes serialize(const User &user)
 {
-    QJsonObject root{{u"format"_s, Format}};
+    const bool sealed = std::any_of(user.keys.begin(), user.keys.end(), [](const Key &key) {
+        return !key.sealed.empty();
+    });
+    QJsonObject root{{u"format"_s, sealed ? SealedFormat : Format}};
     if (!user.account.empty())
         root[u"account"] = QString::fromStdString(user.account);
     QJsonObject wallet;
@@ -139,6 +202,8 @@ Bytes serialize(const User &user)
         recovery[u"login"] = QString::fromStdString(user.recovery->loginHash);
         root[u"recovery"] = recovery;
     }
+    if (user.intake)
+        root[u"intake"] = QJsonObject{{u"public"_s, encode(user.intake->publicKey)}, {u"box"_s, encode(user.intake->box)}};
     QJsonArray keys;
     for (const Key &key : user.keys) {
         QJsonObject object{{u"app"_s, QString::fromStdString(key.app)},
@@ -146,8 +211,11 @@ Bytes serialize(const User &user)
                            {u"type"_s, QString::fromStdString(key.type)},
                            {u"created"_s, qint64(key.created)},
                            {u"recoverable"_s, key.recoverable},
-                           {u"wrap"_s, QString::fromStdString(key.wrapId)},
-                           {u"box"_s, encode(key.box)}};
+                           {u"wrap"_s, QString::fromStdString(key.wrapId)}};
+        if (key.sealed.empty())
+            object[u"box"] = encode(key.box);
+        else
+            object[u"sealed"] = encode(key.sealed);
         if (!key.recovery.empty())
             object[u"recovery"] = encode(key.recovery);
         keys.append(object);
@@ -167,7 +235,7 @@ std::optional<User> parse(View data)
     const auto document = QJsonDocument::fromJson(
         QByteArray::fromRawData(reinterpret_cast<const char *>(data.data()), qsizetype(data.size())));
     const QJsonObject root = document.object();
-    if (root[u"format"].toInt() != Format)
+    if (const int format = root[u"format"].toInt(); format != Format && format != SealedFormat)
         return {};
     User user;
     user.account = root[u"account"].toString().toStdString();
@@ -188,6 +256,10 @@ std::optional<User> parse(View data)
     if (user.recovery->publicKey.size() != crypto::KeySize || user.recovery->salt.size() != crypto::SaltSize
         || !user.recovery->cost.sane() || user.recovery->loginHash.find_first_of(":\n") != std::string::npos)
         return {};
+    const QJsonObject intake = root[u"intake"].toObject();
+    // a damaged one is made again, what was sealed to it is for the recovery code then
+    if (Intake read{decode(intake[u"public"]), decode(intake[u"box"])}; read.publicKey.size() == crypto::KeySize && !read.box.empty())
+        user.intake = std::move(read);
     const QJsonArray keys = root[u"keys"].toArray();
     for (const QJsonValue &value : keys) {
         const QJsonObject object = value.toObject();
@@ -198,8 +270,9 @@ std::optional<User> parse(View data)
                 object[u"recoverable"].toBool(),
                 object[u"wrap"].toString().toStdString(),
                 decode(object[u"box"]),
-                decode(object[u"recovery"])};
-        if (key.app.empty() || key.name.empty() || key.box.empty())
+                decode(object[u"recovery"]),
+                decode(object[u"sealed"])};
+        if (key.app.empty() || key.name.empty() || key.box.empty() == key.sealed.empty())
             return {};
         user.keys.push_back(std::move(key));
     }
@@ -303,6 +376,12 @@ bool Directory::save(uint32_t uid, const User &user, Previous previous)
         // first, so that no crash leaves it behind; the current file is replaced in one step
         unlink(before.c_str());
         syncDirectoryOf(before);
+    } else if (previous == Previous::Same) {
+        if (!replaceFile(before, serialize(user))) {
+            qCWarning(lcStore) << "cannot write the copy of the store of user" << uid;
+            return false;
+        }
+        CRASH_POINT("store-copied");
     } else if (const auto data = readFile(current); data && parse(*data) && !replaceFile(before, *data)) {
         // only a version that can be read is worth keeping; the one before stays otherwise
         qCWarning(lcStore) << "cannot keep the version before";

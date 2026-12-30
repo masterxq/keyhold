@@ -12,6 +12,9 @@
 namespace keyhold::store
 {
 constexpr int Format = 1;
+/// While a key is sealed to the intake. Programs that know only the first format must not touch such a file, as they would
+/// drop the key.
+constexpr int SealedFormat = 2;
 
 struct Key {
     std::string app;
@@ -22,6 +25,7 @@ struct Key {
     std::string wrapId; ///< which wrapping key the box needs
     Bytes box;
     Bytes recovery; ///< sealed to the recovery key; empty: none
+    Bytes sealed; ///< instead of the box: the key as it came without an approval, sealed to the intake
 };
 
 /// The key-encryption key of the user, as a backend keeps it.
@@ -30,6 +34,12 @@ struct Wrap {
     std::string backend;
     Bytes credential;
     Bytes blob;
+};
+
+/// Takes keys while nobody approves anything: they are sealed to the public part, and the wrapping key opens the secret one.
+struct Intake {
+    Bytes publicKey;
+    Bytes box; ///< the secret part, encrypted with the wrapping key
 };
 
 /// A PIN enrolment that was replaced and that the backend has yet to end.
@@ -55,6 +65,7 @@ struct User {
     Bytes walletRecovery; ///< sealed to the recovery key
     std::optional<Wrap> wrap;
     std::optional<Recovery> recovery;
+    std::optional<Intake> intake; ///< made as soon as the wrapping key is there
     std::vector<Key> keys;
     std::vector<Retired> retired;
 
@@ -68,6 +79,12 @@ Bytes boxWallet(const Secret &wrappingKey, const Secret &password);
 std::optional<Secret> openWallet(const Secret &wrappingKey, const User &user);
 Bytes boxKey(const Secret &wrappingKey, const std::string &app, const std::string &name, const Secret &key);
 std::optional<Secret> openKey(const Secret &wrappingKey, const Key &entry);
+/// Without the wrapping key. The user needs an intake.
+Bytes sealKey(const Intake &intake, const std::string &app, const std::string &name, const Secret &key);
+/// Turns what is sealed into boxes, and sees to it that there is an intake. A key that does not open counts as lost from then
+/// on, so that the recovery code may bring it back. Whether anything changed; nothing does with another key than the one the
+/// wallet is encrypted with.
+bool settle(const Secret &wrappingKey, User &user);
 
 Bytes serialize(const User &user);
 /// Empty: damaged, or written by a later version.
@@ -79,6 +96,7 @@ enum class Load { Ok, None, Damaged };
 enum class Previous {
     Keep, ///< for the case that this version turns out to be damaged
     Drop, ///< it holds something that has to be gone
+    Same, ///< it becomes a copy of this version, and before it: nothing falls back behind this change
 };
 
 class Directory

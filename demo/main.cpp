@@ -15,7 +15,11 @@
 #include <QStandardPaths>
 #include <QUrl>
 
+#include <fcntl.h>
 #include <sodium.h>
+#include <unistd.h>
+
+#include <cstdio>
 
 using namespace Qt::StringLiterals;
 
@@ -35,17 +39,19 @@ public:
     {
         connect(&m_vault, &Vault::locked, this, &Note::close);
         close();
+        settle([](Vault::Error, bool) { });
     }
     ~Note() override
     {
         close();
     }
 
-    Q_INVOKABLE void open(const QString &reason)
+    // empty: begin a new note with a key that is there
+    Q_INVOKABLE void open(const QString &reason, bool empty = false)
     {
         begin();
-        m_vault.getKey(u"note"_s, reason, [this](Vault::Error error, QByteArray key) {
-            if (error == Vault::None && !load(key)) {
+        m_vault.getKey(u"note"_s, reason, [this, empty](Vault::Error error, QByteArray key) {
+            if (error == Vault::None && !(empty ? store(key, QString(), m_path) : load(key))) {
                 error = Vault::Failed;
             }
             finish(error, key);
@@ -57,21 +63,25 @@ public:
     {
         const bool replace = m_state == u"lost";
         begin();
-        m_vault.createKey(u"note"_s, reason, replace, [this](Vault::Error error, const QByteArray &key) {
-            if (error == Vault::None && key.size() == crypto_secretbox_KEYBYTES) {
-                m_text.clear();
-                if (!store(key, m_text)) {
-                    m_error = u"NotSaved"_s;
-                }
+        if (replace) {
+            ask(reason, true);
+            return;
+        }
+        m_vault.listKeys([this, reason](Vault::Error error, const QStringList &names) {
+            if (error == Vault::None && names.contains(u"note"_s)) {
+                open(reason, true); // a key without a note: the file is gone
+            } else if (error == Vault::None) {
+                handOver(reason);
+            } else {
+                finish(error, {});
             }
-            finish(error, key);
         });
     }
 
     // Whether it is stored; if not, the text is not taken over and error says so
     Q_INVOKABLE bool save(const QString &text)
     {
-        const bool good = store(m_key, text);
+        const bool good = store(m_key, text, m_path);
         if (good) {
             m_text = text;
             Q_EMIT textChanged();
@@ -102,6 +112,70 @@ Q_SIGNALS:
     void textChanged();
 
 private:
+    // Our own key, and nobody is asked: first the note under a name that does not count, then the key, then the right name
+    void handOver(const QString &reason)
+    {
+        QByteArray key(crypto_secretbox_KEYBYTES, 0);
+        randombytes_buf(key.data(), size_t(key.size()));
+        m_text.clear();
+        if (!store(key, m_text, fresh())) {
+            m_waiting = false;
+            m_error = u"NotSaved"_s;
+            Q_EMIT changed();
+            return;
+        }
+        m_vault.storeKey(u"note"_s, key, [this, reason, key](Vault::Error, const QByteArray &) {
+            // whatever the answer was, or if there was none: the list tells
+            settle([this, reason, key](Vault::Error error, bool stored) {
+                if (stored || error != Vault::None) {
+                    finish(error, key);
+                } else {
+                    ask(reason, false); // an older version, or no PIN since the update
+                }
+            });
+        });
+    }
+
+    // Completes or ends what handOver() began, now or before a crash
+    void settle(const std::function<void(Vault::Error error, bool stored)> &then)
+    {
+        if (!QFile::exists(fresh()) || QFile::exists(m_path)) {
+            QFile::remove(fresh());
+            then(Vault::None, false);
+            return;
+        }
+        m_vault.listKeys([this, then](Vault::Error error, const QStringList &names) {
+            const bool stored = error == Vault::None && names.contains(u"note"_s);
+            if (stored) {
+                // not QFile::rename(), which copies if it has to
+                if (rename(QFile::encodeName(fresh()).constData(), QFile::encodeName(m_path).constData()) != 0) {
+                    error = Vault::Unavailable;
+                }
+                syncFolder();
+                if (m_state == u"new") {
+                    m_state = u"closed"_s;
+                    Q_EMIT changed();
+                }
+            } else if (error == Vault::None) {
+                QFile::remove(fresh());
+            }
+            then(error, stored);
+        });
+    }
+
+    void ask(const QString &reason, bool replace)
+    {
+        m_vault.createKey(u"note"_s, reason, replace, [this](Vault::Error error, const QByteArray &key) {
+            if (error == Vault::None && key.size() == crypto_secretbox_KEYBYTES) {
+                m_text.clear();
+                if (!store(key, m_text, m_path)) {
+                    m_error = u"NotSaved"_s;
+                }
+            }
+            finish(error, key);
+        });
+    }
+
     void begin()
     {
         m_waiting = true;
@@ -125,7 +199,19 @@ private:
         Q_EMIT changed();
     }
 
-    bool store(const QByteArray &key, const QString &text)
+    QString fresh() const { return m_path + u".new"_s; }
+
+    void syncFolder() const
+    {
+        const int folder = ::open(QFile::encodeName(QFileInfo(m_path).path()).constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (folder >= 0) {
+            fsync(folder);
+            ::close(folder);
+        }
+    }
+
+    // key: 32 bytes
+    bool store(const QByteArray &key, const QString &text, const QString &path)
     {
         const QByteArray plain = text.toUtf8();
         QByteArray sealed(crypto_secretbox_NONCEBYTES + crypto_secretbox_MACBYTES + plain.size(), 0);
@@ -133,9 +219,11 @@ private:
         randombytes_buf(out, crypto_secretbox_NONCEBYTES);
         crypto_secretbox_easy(out + crypto_secretbox_NONCEBYTES, reinterpret_cast<const unsigned char *>(plain.constData()),
                               size_t(plain.size()), out, reinterpret_cast<const unsigned char *>(key.constData()));
-        QDir().mkpath(QFileInfo(m_path).path());
-        QSaveFile file(m_path);
-        return file.open(QIODevice::WriteOnly) && file.write(sealed) == sealed.size() && file.commit();
+        QDir().mkpath(QFileInfo(path).path());
+        QSaveFile file(path); // syncs the file, not the folder
+        const bool good = file.open(QIODevice::WriteOnly) && file.write(sealed) == sealed.size() && file.commit();
+        syncFolder();
+        return good;
     }
 
     bool load(const QByteArray &key)

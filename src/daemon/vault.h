@@ -28,6 +28,7 @@ enum class Result {
     Denied, ///< not for this program
     Unsupported, ///< the login of the system does not ask keyhold
     ChipWorks, ///< nobody leaves a security chip that works
+    TooMany, ///< keys of one application
 };
 
 struct Answer {
@@ -111,6 +112,9 @@ public:
     /// After a finger opened the finger blob.
     Answer approveWithFinger(uint32_t uid, const KeyRequest &request, const Secret &wrappingKey, Secret &key);
 
+    /// A key the application made itself, without an approval: it is sealed to the intake. Exists for every name that is there,
+    /// lost ones too. Ok: it is on the disk, twice. Unavailable before the first PIN since keyhold knows the intake.
+    Answer storeKey(uint32_t uid, const KeyRequest &request, const Secret &key);
     /// Takes back a key that was just made, when nobody is left to receive it.
     void takeBack(uint32_t uid, const KeyRequest &request);
     /// Of several desktop entries for one program the one that already has keys, else the first.
@@ -137,6 +141,7 @@ public:
         bool noFiles = false; ///< it cannot be set up as files of the manufacturer are missing
         bool newPin = false; ///< restore() can set a PIN now
         bool codeKnown = false;
+        bool canStore = false; ///< storeKey() has an intake
         std::vector<std::pair<std::string, std::string>> lostKeys;
         std::string backend; ///< the one in use
         std::string defaultBackend; ///< the one for new set-ups
@@ -211,7 +216,7 @@ private:
     bool openWallet(uint32_t uid, const User &user, const Secret &wrappingKey);
     void sealFinger(uint32_t uid, const User &user, const Secret &wrappingKey);
     bool fingerReady(uint32_t uid, const User &user);
-    /// What can be done once a PIN opened everything.
+    /// What can be done once a PIN opened everything. Stored keys get their boxes, and there is an intake afterwards.
     void afterPin(uint32_t uid, User &user, const Secret &wrappingKey);
 
     /// The pair of a text that is the valid code of this store.

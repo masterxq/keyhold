@@ -36,6 +36,7 @@ public:
 public Q_SLOTS:
     QDBusUnixFileDescriptor CreateKey(const QString &name, const QString &reason, const QVariantMap &options, const QDBusMessage &call);
     QDBusUnixFileDescriptor GetKey(const QString &name, const QString &reason, const QVariantMap &options, const QDBusMessage &call);
+    void StoreKey(const QString &name, const QDBusUnixFileDescriptor &key, const QVariantMap &options, const QDBusMessage &call);
     void DeleteKey(const QString &name, const QVariantMap &options, const QDBusMessage &call);
     QList<keyhold::KeyInfo> ListKeys(const QDBusMessage &call);
     QVariantMap GetCapabilities(const QDBusMessage &call);

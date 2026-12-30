@@ -46,18 +46,23 @@ caller that leaves the bus cancels its requests.
 | Member | Meaning |
 |---|---|
 | `CreateKey(s name, s reason, a{sv} options) -> h` | new random 32-byte key, returned at once, so one approval is enough. `Exists` if there is one. Options: `recoverable` (b, default true), `replace-lost` (b, default false: take the place of a key that is lost, never of a working one), `cancellation-id` (s) |
+| `StoreKey(s name, h key, a{sv} options)` | takes 32 bytes the application made itself, without an approval, and returns nothing. They come out with `GetKey` only. `Exists` if there is a key of this name, also a lost one. Success means that the key is on the disk, in the store and in its copy. Option `recoverable` (b, default true) |
 | `GetKey(s name, s reason, a{sv} options) -> h` | never creates anything, always asks for a fresh approval. Option `cancellation-id` |
 | `DeleteKey(s name, a{sv} options)` | with approval. Option `cancellation-id` |
 | `ListKeys() -> a(sa{sv})` | own keys only, no approval: `type` (s, `secret`), `created` (x, seconds), `recoverable` (b), `lost` (b) |
 | `Cancel(s cancellation_id)` | |
-| `GetCapabilities() -> a{sv}` | `pin` and `finger` (s): `hardware`, `software` or `none`; `pin-set` (b, the account is set up); `recovery-set` (b, the same); `version` (u) |
+| `GetCapabilities() -> a{sv}` | `pin` and `finger` (s): `hardware`, `software` or `none`; `pin-set` (b, the account is set up); `recovery-set` (b, the same); `store-key` (b): `StoreKey` works now; `version` (u) |
 | signal `Locked()` | the screen was locked: drop keys and plaintext |
 
 `name`: 1 to 64 characters of `a-z 0-9 . _ -`. `reason`: one line, up to 200 characters, shown as the application's words.
 
+`StoreKey` needs an application with an identity and an open screen, as the others, but no window in front: there is nothing to
+show. It is `Unavailable` until the first PIN after an update from a version without it, and while the backend is silent. At
+most 64 keys of one application, then `TooMany`. The bus carries a descriptor and never the key.
+
 Errors: `Exists`, `NotFound`, `KeyLost` (permanent, only recovery helps), `Unavailable` (try later), `NotSetUp` (the account
 is not set up), `Cancelled` (user, screen lock, `Cancel`), `Denied` (identity, not in the foreground, locked screen), `Busy`
-(a prompt is open), `InvalidArgument`.
+(a prompt is open), `InvalidArgument`, `TooMany`.
 
 ### Identity
 

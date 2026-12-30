@@ -22,6 +22,8 @@ public:
         Cancelled, ///< by the user, by locking the phone, or by cancel()
         Denied, ///< not an installed application, or its window is not in front
         Busy, ///< another prompt is open
+        Exists, ///< there is a key of this name, and nothing takes its place
+        NotSupported, ///< this version of keyhold does not know the call
         Failed, ///< everything else, a mistake in the application
     };
     Q_ENUM(Error)
@@ -34,6 +36,9 @@ public:
     /// reason: one line for the user, why the application asks now.
     /// replaceLost: only after the user agreed to give up what the lost key protected.
     void createKey(const QString &name, const QString &reason, bool replaceLost, const Answer &answer);
+    /// Hands over a key the application made itself: 32 random bytes. Asks nothing and returns nothing. None: it is on the disk
+    /// for good. After any other answer but Exists look at ListKeys; NotSupported: a version without it, use createKey().
+    void storeKey(const QString &name, const QByteArray &key, const Answer &answer);
     void getKey(const QString &name, const QString &reason, const Answer &answer);
     void deleteKey(const QString &name, const Answer &answer);
     /// Takes the open request back

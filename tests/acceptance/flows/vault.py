@@ -100,6 +100,72 @@ def rules(bench):
         error(p.start("acceptance-bank create '%s' x" % bad), "InvalidArgument", "the name %s" % bad[:10])
 
 
+OWN = {name: ("%02x" % n) * 32 for n, name in ((1, "vault"), (2, "approval"))}
+
+
+def stored(p, name):
+    ok(p.start("acceptance-bank store %s %s" % (name, OWN[name])), "the application hands over a key of its own")
+    p.no_prompt()
+
+
+@case("F8-store", "An application is set up with two keys and nobody is asked; opening asks once, each approval once more")
+def store(bench):
+    p = bench.unlocked_phone()
+    for name in OWN:
+        stored(p, name)
+    error(p.start("acceptance-bank store vault %s" % OWN["approval"]), "Exists", "another key of the same name")
+    error(p.start("acceptance-notes get vault Mine"), "NotFound", "the key of another application")
+    p.reboot()
+    p.unlock()
+    for name in ("vault", "approval", "approval"):
+        job = p.start("acceptance-bank get %s '%s'" % (name, REASON))
+        p.wait_prompt()
+        expect(job.running, "nothing is handed out without approval")
+        p.hardware("finger match")
+        expect(ok(job, "the finger approves", 5)["key"] == OWN[name], "it is the key of the application")
+        gone(p)
+    p.expect_calm(["acceptance", "standin"])
+
+
+@case("F8-store-locked", "Behind the locked screen nothing is stored")
+def store_locked(bench):
+    p = bench.unlocked_phone()
+    time.sleep(1.5)  # a lock right after the unlock is lost
+    p.lock()
+    error(p.start("acceptance-bank store vault %s --background" % OWN["vault"]), "Denied", "a key behind the locked screen")
+    p.unlock()
+    stored(p, "vault")
+
+
+@case("F8-store-crash", "The service dies at any step of storing: a key that was reported is there, one that was not can be stored again",
+      seconds=300)
+def store_crash(bench):
+    p = bench.unlocked_phone()
+    old = create(p, "acceptance-bank create old '%s'" % REASON)
+    tried = []
+    for point in [x for x in p.crash_points() if x.startswith("store-")]:
+        name = "k." + point
+        p.crash_at(point)
+        r = p.start("acceptance-bank store %s %s --background" % (name, OWN["vault"])).result(20)
+        if p.root("test -e %s && echo no || echo yes" % CRASH_FILE).stdout.strip() == "no":
+            p.root("rm -f " + CRASH_FILE)
+        else:
+            tried.append(point)
+            expect(r and r["result"] == "error", "%s: no success is reported" % point, r)
+        p.reboot()
+        p.unlock()
+        r = p.start("acceptance-bank store %s %s" % (name, OWN["vault"])).result(20)
+        expect(r and (r["result"] == "ok" or r.get("error") == "Exists"), "%s: it is there or can be stored" % point, r)
+        for key, value in ((name, OWN["vault"]), ("old", old)):
+            job = p.start("acceptance-bank get %s '%s'" % (key, REASON))
+            p.prompt_pin(PIN)
+            r = job.result(10)
+            expect(r and r.get("key") == value, "%s: %s opens" % (point, key), r)
+            gone(p)
+    expect({"store-copied", "store-write", "store-saved"} <= set(tried), "bench: every step was hit", tried)
+    bench.note("died at: " + " ".join(tried))
+
+
 @case("F9-not-recognised", "A finger that is not recognised is told, the PIN stays possible", ["silent-miss", "no-messages"], BOTH)
 def not_recognised(bench):
     p = bench.unlocked_phone()

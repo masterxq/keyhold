@@ -27,6 +27,7 @@ namespace
 constexpr time_t DraftSeconds = 60 * 60; ///< a code that is shown may wait this long for its confirmation
 constexpr time_t CodeKnownSeconds = 30 * 60; ///< after a login with the code
 constexpr size_t AppKeySize = 32;
+constexpr size_t MaxStoredKeys = 64; ///< of one application, as no prompt slows it down
 constexpr size_t MaxPin = 512;
 const std::string Software = "software"; ///< the backend that needs no hardware
 constexpr uint32_t Nobody = 0x03fffffe; ///< account for the trial of a backend; the highest ones a TEE has places for
@@ -351,6 +352,8 @@ void Vault::afterPin(uint32_t uid, User &user, const Secret &wrappingKey)
     endRetired(uid, user);
     Session &session = sessionOf(uid);
     session.code.reset(); // the PIN works, so nothing has to be restored without a question
+    if (store::settle(wrappingKey, user) && !m_directory.save(uid, user, Previous::Keep))
+        qCWarning(lcVault) << "cannot store the intake of user" << uid << "; trying again at the next PIN";
     if (!fingerReady(uid, user))
         sealFinger(uid, user, wrappingKey);
 }
@@ -549,6 +552,12 @@ Vault::Plan Vault::prepare(uint32_t uid, const KeyRequest &request)
 
 Answer Vault::perform(uint32_t uid, User &user, const KeyRequest &request, const Secret &wrappingKey, Secret &key)
 {
+    // a finger may still bring the one from before a new PIN: nothing may be encrypted with that any more
+    if (!wrappingKey.empty() && !store::openWallet(wrappingKey, user))
+        return {Result::Unavailable};
+    const bool settled = !wrappingKey.empty() && store::settle(wrappingKey, user);
+    if (settled && request.action == KeyRequest::Get)
+        m_directory.save(uid, user, Previous::Keep); // if not, it stays sealed and opens the next time as well
     if (const Answer answer = check(uid, user, request); !answer.ok())
         return answer;
     const auto entry = std::find_if(user.keys.begin(), user.keys.end(), [&](const store::Key &candidate) {
@@ -627,6 +636,44 @@ Answer Vault::approveWithPin(uint32_t uid, const KeyRequest &request, const Secr
     return answer;
 }
 
+Answer Vault::storeKey(uint32_t uid, const KeyRequest &request, const Secret &key)
+{
+    if (key.size() != AppKeySize)
+        return {Result::InvalidArgument};
+    User user;
+    const Load load = m_directory.load(uid, user);
+    if (load == Load::Damaged || !user.setUp())
+        return {load == Load::Damaged ? Result::Unavailable : Result::NotSetUp};
+    if (user.find(request.app, request.name))
+        return {Result::Exists};
+    if (!user.wrap || !user.intake)
+        return {Result::Unavailable};
+    // nothing is entrusted to a backend that does not know the wrapping key right now
+    Client client = this->client(user.wrap->backend);
+    uint32_t operation = 0;
+    if (client.begin(user.wrap->blob, operation) != BackendStatus::Ok)
+        return {Result::Unavailable};
+    client.cancel(operation);
+    if (sessionOf(uid).wrapLost)
+        return {Result::Unavailable};
+    const auto count = std::count_if(user.keys.begin(), user.keys.end(), [&](const store::Key &other) {
+        return other.app == request.app;
+    });
+    if (size_t(count) >= MaxStoredKeys)
+        return {Result::TooMany};
+    store::Key made;
+    made.app = request.app;
+    made.name = request.name;
+    made.created = time(nullptr);
+    made.recoverable = request.recoverable;
+    made.wrapId = user.wrap->id;
+    made.sealed = store::sealKey(*user.intake, made.app, made.name, key);
+    if (made.recoverable)
+        made.recovery = crypto::seal(user.recovery->publicKey, key);
+    user.keys.push_back(std::move(made));
+    return {m_directory.save(uid, user, Previous::Same) ? Result::Ok : Result::Unavailable};
+}
+
 void Vault::takeBack(uint32_t uid, const KeyRequest &request)
 {
     User user;
@@ -697,6 +744,7 @@ Vault::Status Vault::status(uint32_t uid)
         status.hasPin = m_account.state(uid) != AccountState::NoPassword;
     }
     status.codeKnown = session.code.has_value();
+    status.canStore = status.setUp && user.wrap && user.intake && !session.wrapLost;
     return status;
 }
 
@@ -853,6 +901,7 @@ Answer Vault::confirmRecovery(uint32_t uid, const Secret &shownCode)
     user.recovery->created = time(nullptr);
     user.wallet = store::boxWallet(draft.wrappingKey, *wallet);
     user.walletRecovery = crypto::seal(user.recovery->publicKey, *wallet);
+    store::settle(draft.wrappingKey, user);
     for (store::Key &key : user.keys) {
         key.recovery.clear();
         if (!key.recoverable)
@@ -908,6 +957,7 @@ Answer Vault::changePin(uint32_t uid, const Secret &old, const Secret &pin)
     const auto wallet = store::openWallet(before, user);
     if (!wallet)
         return {Result::Unavailable};
+    store::settle(before, user);
     // Everything new, so that the old PIN opens nothing from now on, not even with a copy of the old files. One write
     // decides which of the two counts.
     const std::string beforeId = user.wrap->id;
@@ -923,6 +973,8 @@ Answer Vault::changePin(uint32_t uid, const Secret &old, const Secret &pin)
         key.box = store::boxKey(wrappingKey, key.app, key.name, *secret);
         key.wrapId = user.wrap->id;
     }
+    user.intake.reset();
+    store::settle(wrappingKey, user);
     if (!m_directory.save(uid, user, Previous::Drop))
         return {Result::Unavailable};
     endRetired(uid, user);
@@ -998,6 +1050,7 @@ Answer Vault::restoreIn(const std::string &backend, uint32_t uid, const Secret &
     }
     user.account = m_account.name(uid);
     user.wallet = store::boxWallet(wrappingKey, *wallet);
+    store::settle(wrappingKey, user); // first, as what does not open is for the code
     for (store::Key &key : user.keys) {
         if (key.wrapId == user.wrap->id)
             continue;
@@ -1042,6 +1095,7 @@ Answer Vault::switchBackend(uint32_t uid, const Secret &text, const Secret &newP
     Secret wrappingKey;
     if (const Answer answer = open(*user.wrap, text, wrappingKey); !answer.ok())
         return answer;
+    store::settle(wrappingKey, user);
     if (!newWrap(uid, user, m_settings.backend, text, wrappingKey).ok() || !m_directory.save(uid, user, Previous::Drop))
         return {Result::Unavailable};
     restored.wallet = true;

@@ -357,7 +357,8 @@ def lost_key(system):
 def capabilities(system):
     _, app, _ = ready(system, key=False)
     equal(app.call(APPS, "GetCapabilities")["result"][0],
-          {"version": 1, "pin": "hardware", "finger": "hardware", "pin-set": True, "recovery-set": True})
+          {"version": 1, "pin": "hardware", "finger": "hardware", "pin-set": True, "recovery-set": True,
+           "store-key": True})
 
 
 main([what_the_prompt_is_told, finger_and_pin, ways_to_hand_over_a_pin, why_there_is_no_finger, sensor_fails_while_it_waits,

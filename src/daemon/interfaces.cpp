@@ -64,6 +64,12 @@ QDBusUnixFileDescriptor ApplicationsAdaptor::GetKey(const QString &name, const Q
     return {};
 }
 
+void ApplicationsAdaptor::StoreKey(const QString &name, const QDBusUnixFileDescriptor &key, const QVariantMap &options,
+                                   const QDBusMessage &call)
+{
+    m_service->storeKey(call, name, key, options);
+}
+
 void ApplicationsAdaptor::DeleteKey(const QString &name, const QVariantMap &options, const QDBusMessage &call)
 {
     m_service->keyRequest(call, KeyRequest::Delete, name, {}, options);

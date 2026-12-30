@@ -867,6 +867,316 @@ TEST(crash_while_a_key_is_made_or_removed)
         {"store-write", "store-saved"});
 }
 
+static const std::string Own = "0123456789abcdefghijklmnopqrstuv";
+
+static Result keep(Bench &bench, const std::string &name = "vault", const std::string &key = Own,
+                    const std::string &app = "org.app", bool recoverable = true)
+{
+    auto request = Bench::request(KeyRequest::Create, name, app);
+    request.recoverable = recoverable;
+    return bench.vault->storeKey(Uid, request, pin(key)).result;
+}
+
+static std::string content(Bench &bench, const std::string &file = "1000.json")
+{
+    std::ifstream in(bench.work / "state" / file);
+    return std::string((std::istreambuf_iterator<char>(in)), {});
+}
+
+static bool hasFormat(Bench &bench, int format, const std::string &file = "1000.json")
+{
+    return content(bench, file).find("\"format\": " + std::to_string(format)) != std::string::npos;
+}
+
+// as a version of keyhold without storeKey() leaves it
+static void dropIntake(Bench &bench)
+{
+    std::string text = content(bench);
+    const size_t at = text.find("    \"intake\": {");
+    CHECK(at != std::string::npos);
+    text.erase(at, text.find("},\n", at) + 3 - at);
+    std::ofstream(bench.work / "state" / "1000.json", std::ios::trunc) << text;
+}
+
+TEST(a_stored_key_needs_no_approval_and_comes_out_with_one)
+{
+    Bench bench;
+    CHECK(keep(bench) == Result::NotSetUp && !bench.vault->status(Uid).canStore);
+    bench.code("1111");
+    CHECK(bench.vault->status(Uid).canStore);
+    const std::string made = bench.create("1111", "made");
+    CHECK(hasFormat(bench, 1));
+    // no PIN since the start
+    bench.restart();
+    for (const std::string &wrong : {std::string(), Own.substr(1), Own + "x"})
+        CHECK(keep(bench, "vault", wrong) == Result::InvalidArgument);
+    CHECK(keep(bench) == Result::Ok);
+    CHECK(!bench.stateContains(Own) && hasFormat(bench, 2) && content(bench) == content(bench, "1000.previous.json"));
+    // never in the place of another one, and not for another application
+    const std::string other(32, 'x');
+    CHECK(keep(bench, "vault", other) == Result::Exists && keep(bench, "made", other) == Result::Exists);
+    CHECK(keep(bench, "vault", other, "org.other") == Result::Ok);
+    CHECK(bench.withPin(Bench::request(KeyRequest::Create), "1111") == Result::Exists);
+    int listed = 0;
+    bench.vault->list(Uid, "org.app", [&](const Vault::Listed &key) {
+        ++listed;
+        CHECK(!key.lost && key.key->recoverable);
+    });
+    CHECK(listed == 2);
+    std::string key;
+    CHECK(bench.withPin(Bench::request(KeyRequest::Get), "9999", &key) == Result::WrongPin && key.empty() && hasFormat(bench, 2));
+    CHECK(bench.get("1111") == Own && bench.get("1111", "vault", "org.other") == other && bench.get("1111", "made") == made);
+    // an ordinary key from then on, also for versions before
+    CHECK(hasFormat(bench, 1) && content(bench).find("sealed") == std::string::npos);
+    bench.restart();
+    CHECK(bench.get("1111") == Own);
+    CHECK(keep(bench, "second") == Result::Ok);
+    CHECK(bench.withPin(Bench::request(KeyRequest::Delete, "second"), "1111") == Result::Ok);
+    CHECK(!bench.stateContains("second") && bench.get("1111") == Own);
+}
+
+TEST(a_stored_key_opens_with_the_finger)
+{
+    Bench bench;
+    bench.code("1111");
+    bench.control("finger add");
+    CHECK(bench.unlock("1111") == Result::Ok && keep(bench) == Result::Ok);
+    CHECK(bench.getWithFinger() == Own && hasFormat(bench, 1));
+    CHECK(bench.getWithFinger() == Own && bench.get("1111") == Own);
+}
+
+TEST(a_finger_from_before_a_new_pin_changes_nothing)
+{
+    Bench bench;
+    bench.code("1111");
+    bench.control("finger add");
+    CHECK(bench.unlock("1111") == Result::Ok);
+    const std::string old = bench.create("1111", "old");
+    const auto plan = bench.vault->prepare(Uid, Bench::request(KeyRequest::Create, "made"));
+    backend::Client client(plan.backendSocket, 2000);
+    uint32_t operation = 0;
+    CHECK(client.begin(plan.fingerBlob, operation) == wire::Status::Ok && client.awaitFinger(operation) == wire::Status::Ok);
+    bench.control("finger match");
+    while (client.nextEvent(2000) == backend::FingerEvent::Touched) { }
+    Secret stale;
+    CHECK(client.finish(operation, stale) == wire::Status::Ok && !stale.empty());
+    CHECK(bench.vault->changePin(Uid, pin("1111"), pin("2222")).ok() && keep(bench) == Result::Ok);
+    const std::string before = content(bench);
+    for (const auto action : {KeyRequest::Create, KeyRequest::Get, KeyRequest::Delete}) {
+        Secret key;
+        const auto request = Bench::request(action, action == KeyRequest::Create ? "made" : "vault");
+        CHECK(bench.vault->approveWithFinger(Uid, request, stale, key).result == Result::Unavailable && key.empty());
+        CHECK(content(bench) == before);
+    }
+    CHECK(bench.get("2222") == Own && bench.get("2222", "old") == old && bench.create("2222", "made").size() == 32);
+}
+
+TEST(an_account_from_before_can_store_after_one_pin)
+{
+    Bench bench;
+    const std::string code = bench.code("1111");
+    const std::string key = bench.create("1111");
+    const std::string wallet = bench.wallet();
+    dropIntake(bench);
+    bench.restart();
+    CHECK(keep(bench, "new") == Result::Unavailable && !bench.vault->status(Uid).canStore);
+    // the code does not open the wrapping key
+    CHECK(bench.unlock(code) == Result::Ok && keep(bench, "new") == Result::Unavailable);
+    CHECK(bench.unlock("9999") == Result::WrongPin && keep(bench, "new") == Result::Unavailable);
+    CHECK(bench.unlock("1111") == Result::Ok && bench.vault->status(Uid).canStore && keep(bench, "new") == Result::Ok);
+    CHECK(bench.get("1111") == key && bench.get("1111", "new") == Own && bench.wallet() == wallet);
+    // the PIN in the prompt does the same
+    dropIntake(bench);
+    bench.restart();
+    CHECK(bench.get("1111") == key && keep(bench, "newer") == Result::Ok);
+    CHECK(bench.get("1111", "newer") == Own && bench.get("1111", "new") == Own);
+}
+
+TEST(a_stored_key_follows_every_change_before_it_is_used)
+{
+    const std::vector<std::function<void(Bench &, std::string &pin, std::string &code)>> changes{
+        [](Bench &bench, std::string &with, std::string &) {
+            CHECK(bench.vault->changePin(Uid, pin(with), pin("2222")).ok());
+            with = "2222";
+        },
+        [](Bench &bench, std::string &with, std::string &code) {
+            code = bench.code(with);
+        },
+        [](Bench &bench, std::string &with, std::string &code) {
+            Vault::Restored restored;
+            bench.control("wipe");
+            CHECK(bench.vault->restore(Uid, pin(code), pin("3333"), restored).ok() && restored.keys == 1 && restored.missing == 0);
+            with = "3333";
+        },
+        [](Bench &bench, std::string &with, std::string &code) { // with the PIN the backend knows
+            Vault::Restored restored;
+            CHECK(bench.vault->restore(Uid, pin(code), pin(with), restored).ok() && restored.missing == 0);
+        },
+        [](Bench &bench, std::string &with, std::string &) {
+            Vault::Restored restored;
+            bench.configured = "software";
+            bench.restart();
+            CHECK(bench.vault->switchBackend(Uid, pin(with), {}, restored).ok());
+        },
+    };
+    for (const auto &change : changes) {
+        Bench bench;
+        std::string with = "1111";
+        std::string code = bench.code(with);
+        CHECK(keep(bench) == Result::Ok);
+        change(bench, with, code);
+        CHECK(hasFormat(bench, 1) && !bench.stateContains(Own));
+        CHECK(keep(bench, "after") == Result::Ok);
+        bench.restart();
+        CHECK(bench.get(with) == Own && bench.get(with, "after") == Own);
+        // and the code of now brings both back
+        Vault::Restored restored;
+        CHECK(keep(bench, "last") == Result::Ok);
+        bench.control("wipe");
+        CHECK(bench.vault->restore(Uid, pin(code), pin("4444"), restored).ok());
+        bench.restart();
+        for (const char *name : {"vault", "after", "last"})
+            CHECK(bench.get("4444", name) == Own);
+    }
+}
+
+TEST(a_stored_key_and_a_backend_in_trouble)
+{
+    Bench bench;
+    const std::string code = bench.code("1111");
+    CHECK(keep(bench) == Result::Ok && keep(bench, "local", Own, "org.app", false) == Result::Ok);
+    bench.control("tee off");
+    CHECK(keep(bench, "new") == Result::Unavailable);
+    // the code opens what is still sealed
+    const auto plan = bench.vault->prepare(Uid, Bench::request(KeyRequest::Get));
+    Secret key;
+    CHECK(plan.answer.ok() && plan.code);
+    CHECK(bench.vault->approveWithPin(Uid, Bench::request(KeyRequest::Get), pin(code), true, key).ok() && key.text() == Own);
+    bench.control("ok");
+    CHECK(bench.get("1111") == Own);
+    CHECK(keep(bench, "local2", Own, "org.app", false) == Result::Ok);
+    bench.control("wipe");
+    CHECK(keep(bench, "new") == Result::Unavailable);
+    Vault::Restored restored;
+    CHECK(bench.vault->restore(Uid, pin(code), pin("1111"), restored).ok() && restored.keys == 1 && restored.missing == 2);
+    CHECK(bench.get("1111") == Own && hasFormat(bench, 1));
+    for (const char *name : {"local", "local2"}) {
+        CHECK(bench.withPin(Bench::request(KeyRequest::Get, name), "1111") == Result::KeyLost);
+        CHECK(keep(bench, name) == Result::Exists); // a lost one is given up with an approval only
+    }
+}
+
+TEST(a_stored_key_survives_damage_and_a_failed_write_stores_nothing)
+{
+    Bench bench;
+    bench.code("1111");
+    const std::string key = bench.create("1111");
+    // the copy cannot be written
+    fs::create_directory(bench.work / "state/1000.previous.json.new");
+    CHECK(keep(bench, "new") == Result::Unavailable);
+    fs::remove(bench.work / "state/1000.previous.json.new");
+    CHECK(bench.withPin(Bench::request(KeyRequest::Get, "new"), "1111") == Result::NotFound);
+    // the store itself cannot
+    fs::create_directory(bench.work / "state/1000.json.new");
+    CHECK(keep(bench, "new") == Result::Unavailable);
+    fs::remove(bench.work / "state/1000.json.new");
+    CHECK(bench.withPin(Bench::request(KeyRequest::Get, "new"), "1111") == Result::NotFound);
+    CHECK(keep(bench, "new") == Result::Ok);
+    std::ofstream(bench.work / "state" / "1000.json", std::ios::trunc) << "{";
+    bench.restart();
+    CHECK(bench.get("1111", "new") == Own && bench.get("1111") == key);
+}
+
+TEST(a_damaged_intake_leaves_the_stored_key_to_the_code)
+{
+    Bench bench;
+    const std::string code = bench.code("1111");
+    const std::string key = bench.create("1111");
+    CHECK(keep(bench, "new") == Result::Ok);
+    dropIntake(bench);
+    bench.restart();
+    CHECK(bench.get("1111") == key);
+    CHECK(bench.withPin(Bench::request(KeyRequest::Get, "new"), "1111") == Result::KeyLost);
+    Vault::Restored restored;
+    CHECK(bench.vault->restore(Uid, pin(code), pin("1111"), restored).ok() && restored.keys == 1 && restored.missing == 0);
+    CHECK(bench.get("1111", "new") == Own && bench.get("1111") == key);
+}
+
+TEST(an_application_cannot_store_without_end)
+{
+    Bench bench;
+    bench.code("1111");
+    for (int i = 0; i < 64; ++i)
+        CHECK(keep(bench, "key" + std::to_string(i)) == Result::Ok);
+    CHECK(keep(bench) == Result::TooMany && keep(bench, "vault", Own, "org.other") == Result::Ok);
+    CHECK(bench.get("1111", "key63") == Own);
+}
+
+TEST(crash_around_a_stored_key)
+{
+    std::string old;
+    const auto works = [&](Bench &bench, const std::string &with) {
+        CHECK(bench.get(with, "old") == old);
+        const Result result = bench.withPin(Bench::request(KeyRequest::Get, "new"), with);
+        CHECK(result == Result::Ok || result == Result::NotFound);
+        return result == Result::Ok && bench.get(with, "new") == Own;
+    };
+    const auto before = [&](Bench &bench) {
+        bench.code("1111");
+        old = bench.create("1111", "old");
+    };
+    const auto stored = [&](Bench &bench) {
+        before(bench);
+        CHECK(keep(bench, "new") == Result::Ok);
+    };
+    Result told = Result::Unavailable;
+    atEveryPoint(
+        before,
+        [&](Bench &bench) {
+            told = Result::Unavailable;
+            told = keep(bench, "new");
+        },
+        [&](Bench &bench, const std::string &point) {
+            CHECK(told != Result::Ok);
+            bench.restart();
+            CHECK(works(bench, "1111") == (point == "store-saved"));
+            CHECK(keep(bench, "new") == (point == "store-saved" ? Result::Exists : Result::Ok));
+            CHECK(works(bench, "1111"));
+        },
+        {"store-copied", "store-write", "store-saved"});
+    // from here on it was reported as stored
+    atEveryPoint(
+        stored,
+        [](Bench &bench) {
+            bench.unlock("1111");
+        },
+        [&](Bench &bench, const std::string &) {
+            bench.restart();
+            CHECK(works(bench, "1111"));
+        },
+        {"store-write", "store-saved"});
+    atEveryPoint(
+        stored,
+        [](Bench &bench) {
+            bench.get("1111", "new");
+        },
+        [&](Bench &bench, const std::string &) {
+            bench.restart();
+            CHECK(works(bench, "1111"));
+        },
+        {"store-write", "store-saved"});
+    atEveryPoint(
+        stored,
+        [](Bench &bench) {
+            bench.vault->changePin(Uid, pin("1111"), pin("2222"));
+        },
+        [&](Bench &bench, const std::string &) {
+            bench.restart();
+            CHECK(works(bench, bench.unlock("2222") == Result::Ok ? "2222" : "1111"));
+        },
+        {"store-write", "store-saved", "backend-enrolled", "backend-retired"});
+}
+
 TEST(hardware_forgets_everything_or_a_part)
 {
     for (const std::string part : {"wipe", "wipe keymaster", "wipe gatekeeper", "wipe records"}) {
@@ -1198,7 +1508,7 @@ TEST(damaged_before_the_set_up)
     const std::string wallet = bench.wallet();
     const fs::path file = bench.work / "state" / "1000.json";
     // of a later version: not ours to touch
-    std::ofstream(file, std::ios::trunc) << R"({"format": 2, "wallet": {}})";
+    std::ofstream(file, std::ios::trunc) << R"({"format": 3, "wallet": {}})";
     bench.restart();
     Secret password;
     CHECK(bench.vault->walletPassword(Uid, password).result == Result::Unavailable);

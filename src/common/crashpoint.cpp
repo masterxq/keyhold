@@ -19,6 +19,7 @@ const std::vector<const char *> &crashPoints()
 {
     static const std::vector<const char *> points = {
         "store-backup", // before the previous store is put aside
+        "store-copied", // the copy has a stored key, the store does not
         "store-write", // the previous one is put aside or gone, the new one not written
         "store-saved", // the new store is valid
         "backend-enrolled", // the backend answered with a new credential that is not stored yet

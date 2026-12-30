@@ -16,7 +16,7 @@ the first start of keyholdd on, the recovery code is the login there too, whatev
 
 ## Contents
 
-Binary values are base64 (`"…"` below). `format` is 1; a program that finds another number must not touch the file.
+Binary values are base64 (`"…"` below). `format` is 1, or 2 while a key is `sealed`; a program that finds another number must not touch the file.
 
 Before the set-up there is only the password of the wallet as it is: `{"format": 1, "wallet": {"unprotected": "…"}}`.
 Afterwards:
@@ -41,6 +41,10 @@ Afterwards:
     "created": 1798000000,
     "login": "$y$…"           hash of the code for /etc/shadow
   },
+  "intake": {                 takes keys while nobody approves anything
+    "public": "…",
+    "box": "…"                the secret part, encrypted with the wrapping key
+  },
   "keys": [{
     "app": "org.example.app", "name": "vault", "type": "secret", "created": 1798000000, "recoverable": true,
     "wrap": "0123456789abcdef",   id of the wrapping key; another one than above: lost
@@ -52,6 +56,14 @@ Afterwards:
   }]
 }
 ```
+
+A key of `StoreKey` has `sealed` in the place of `box` until the wrapping key is there the next time: the next PIN, or the
+next approval of any key. Then it becomes a `box`, and the format is 1 again. A version that knows only the first format would drop
+such a key with its next write; the number keeps it away, and until the update the recovery code is the login there. It ignores
+`intake`, and the next PIN makes a new one. A new PIN always gets a new intake.
+
+While a key is `sealed`, `<uid>.previous.json` is a copy with the same key, written first: a damaged store never costs a key that was
+reported as stored.
 
 A user id can go to another account later. When the name differs and `/etc/shadow` no longer has `login`, the store is one of
 an earlier account: it is put aside, and the mark in `accounts` goes. An account that only got another name still has the hash
@@ -67,6 +79,8 @@ Everything comes from libsodium; names in brackets are its functions.
 - **box**: XChaCha20-Poly1305 [`crypto_aead_xchacha20poly1305_ietf`] with the wrapping key (32 bytes): nonce (24 bytes),
   ciphertext, tag (16 bytes). The associated data ties a box to its place: `keyhold wallet` for the wallet, and for a key
   `keyhold app key`, a zero byte, the application id, a zero byte, the name of the key.
+- **intake**: an X25519 key pair; the associated data of its box is `keyhold intake`. **sealed** is a sealed box to its public
+  part [`crypto_box_seal`]: the key (32 bytes), then the associated data the box of this key would have.
 - **recovery**: a sealed box to the recovery key [`crypto_box_seal`]: X25519, XSalsa20-Poly1305.
 - **recovery key**: from the code, normalised to its 12 characters without separators: Argon2id [`crypto_pwhash`,
   `ALG_ARGON2ID13`] with `salt`, `passes` and `memory-kib` gives 32 bytes, the seed of the key pair

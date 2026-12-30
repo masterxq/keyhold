@@ -409,6 +409,48 @@ void Service::keyRequest(const QDBusMessage &message, KeyRequest::Action action,
     });
 }
 
+void Service::storeKey(const QDBusMessage &message, const QString &name, const QDBusUnixFileDescriptor &key,
+                       const QVariantMap &options)
+{
+    identify(message, [=, this](const Caller &caller, const QDBusMessage &call) {
+        if (!validName(name)) {
+            fail(call, Refusal::InvalidArgument, u"Name: 1 to 64 of a-z 0-9 . _ -"_s);
+            return;
+        }
+        application(caller, [=, this](const identity::Application &application) {
+            if (application.id.empty()) {
+                qCInfo(lcService) << "refused a key of process" << caller.pid << "without an identity:"
+                                  << (caller.executable.empty() ? "unknown program" : caller.executable.c_str());
+                fail(call, Refusal::Denied, u"Not an installed application with a desktop entry"_s);
+                return;
+            }
+            if (m_locked.contains(caller.uid)) {
+                fail(call, Refusal::Denied, u"The screen is locked"_s);
+                return;
+            }
+            KeyRequest request;
+            request.app = application.id;
+            request.name = name.toStdString();
+            request.recoverable = options.value(u"recoverable"_s, true).toBool();
+            readSecrets(call, {key}, [this, call, uid = caller.uid, request](std::vector<Secret> secrets) {
+                m_worker.run(
+                    this,
+                    [uid, request, secret = std::make_shared<Secret>(std::move(secrets[0]))](Vault &vault) {
+                        return vault.storeKey(uid, request, *secret);
+                    },
+                    [this, call](const Answer &answer) {
+                        if (!answer.ok()) {
+                            fail(call, answer);
+                            return;
+                        }
+                        reply(call);
+                        changed();
+                    });
+            });
+        });
+    });
+}
+
 void Service::listKeys(const QDBusMessage &message)
 {
     identify(message, [this](const Caller &caller, const QDBusMessage &call) {
@@ -453,7 +495,8 @@ void Service::capabilities(const QDBusMessage &message)
                                          {u"pin"_s, name(status.capabilities.pin)},
                                          {u"finger"_s, name(status.capabilities.finger)},
                                          {u"pin-set"_s, status.setUp},
-                                         {u"recovery-set"_s, status.setUp}}});
+                                         {u"recovery-set"_s, status.setUp},
+                                         {u"store-key"_s, status.canStore}}});
             });
     });
 }

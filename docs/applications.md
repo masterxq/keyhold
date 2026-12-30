@@ -40,6 +40,7 @@ System bus, service `io.github.masterxq.Keyhold1`, object `/io/github/masterxq/K
 | Call | |
 |---|---|
 | `CreateKey(s name, s reason, a{sv} options) -> h` | Makes a key and returns it right away, with one approval. Options: `recoverable` (b, default true), `replace-lost` (b, default false) |
+| `StoreKey(s name, h key, a{sv} options)` | Takes a key you made yourself. Asks nothing, returns nothing. Option: `recoverable` (b, default true) |
 | `GetKey(s name, s reason, a{sv} options) -> h` | Never makes one |
 | `DeleteKey(s name, a{sv} options)` | Asks too |
 | `ListKeys() -> a(sa{sv})` | Your keys with `created` (x), `recoverable` (b), `lost` (b). Asks nothing |
@@ -84,7 +85,9 @@ The names begin with `io.github.masterxq.Keyhold1.Error.`
 | `NotSetUp` | No PIN or no recovery code yet | Say so. The page is Settings, Lock and Security: open `systemsettings://kcm_keyhold` |
 | `Denied` | Not in front, or not installed as above | Ask again when the user does something in your window |
 | `Busy` | Another prompt is open | Let the user try again |
-| `Exists` | `CreateKey` for a key that is there | Use `GetKey` |
+| `Exists` | `CreateKey` or `StoreKey` for a key that is there | Use `GetKey` |
+| `TooMany` | `StoreKey` for the 65th key | A few keys are enough: encrypt data keys with them |
+| `org.freedesktop.DBus.Error.UnknownMethod` | `StoreKey` in an older version | Use `CreateKey` |
 | `InvalidArgument` | Name or reason | A mistake in your program |
 | `org.freedesktop.DBus.Error.ServiceUnknown` | No keyhold on this system | Do without it, or say that your application needs it |
 
@@ -102,9 +105,29 @@ The data is still there and the key may come back. Offer both, in this order:
 A key made with `recoverable=false` never comes back; use that only if you can get everything again from elsewhere, for example
 from the server of the bank. Even then the question above belongs there.
 
+## Setting up without a question
+
+`CreateKey` asks, as you get the key. With `StoreKey` nobody is asked: you make 32 random bytes, hand them over in a descriptor and
+encrypt with them right away. From then on they come out like every other key, with one approval for each `GetKey`. An
+application with a vault and approvals takes two keys and needs no approval for its set-up, one to open, one for each approval.
+
+Do it in this order, and no crash costs data or leaves a question behind:
+
+1. Make the key from the random numbers of the system. Encrypt, and write the file under a temporary name. Sync the file.
+2. `StoreKey`. Success means that the key is on the disk for good.
+3. Rename the file and sync its folder. Only now tell anyone else, a server above all, that you are set up.
+4. At the next start, with a temporary file but no final one, ask `ListKeys`: the key is there, go on with 3. It is not, throw
+   the file away and begin again. `Unavailable`, or no answer at all, does not mean that nothing was stored: look there as well.
+
+- Ask `GetCapabilities` for `store-key` before. Without it, or while it is false (an older version, or no PIN since the update),
+  use `CreateKey`. Keys of both calls are the same afterwards.
+- The descriptor is a pipe, a socket or a memfd, and its writing end has to be closed. `GetKey` returns exactly these 32 bytes.
+- The key is yours until you wipe it. Take two keys for two purposes, and never put the one into the data of the other.
+- An authenticated cipher tells you if somebody else wrote your file. It does not tell you that the file is an older one of yours.
+
 ## A good vault
 
-1. **First start:** `CreateKey` when the user sets the vault up, not when the program starts. Encrypt right away.
+1. **First start:** `CreateKey` or `StoreKey` when the user sets the vault up, not when the program starts. Encrypt right away.
 2. **Opening:** show your locked screen first, with a button. Call `GetKey` when the window is in front and the user wants in.
    Asking directly after the start of the application is fine as well; asking again by itself after `Cancelled` is not.
 3. **Encryption:** an authenticated cipher with a new nonce each time, for example `crypto_secretbox` of libsodium or AES-256-GCM.

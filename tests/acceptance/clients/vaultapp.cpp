@@ -2,6 +2,7 @@
 // An application with keys of its own. Installed twice, as acceptance-bank and acceptance-notes, so that there are two
 // identities. Opens a window, makes one call to keyhold and prints one JSON line with the result.
 //   acceptance-bank <create|get|delete|list|capabilities> [key] [reason]
+//   acceptance-bank store <key> <64 hex digits>
 //      --background         no window
 //      --cancel-after <ms>  takes the request back
 //      --not-recoverable    option of create
@@ -23,6 +24,7 @@
 #include <QTextStream>
 #include <QTimer>
 #include <climits>
+#include <fcntl.h>
 #include <unistd.h>
 
 static const QString kName = QStringLiteral("io.github.masterxq.Keyhold1");
@@ -106,6 +108,7 @@ int main(int argc, char **argv)
     const QString call = words.value(0), key = words.value(1), reason = words.value(2);
     static const QHash<QString, QString> methods{{QStringLiteral("create"), QStringLiteral("CreateKey")},
                                                  {QStringLiteral("get"), QStringLiteral("GetKey")},
+                                                 {QStringLiteral("store"), QStringLiteral("StoreKey")},
                                                  {QStringLiteral("delete"), QStringLiteral("DeleteKey")},
                                                  {QStringLiteral("list"), QStringLiteral("ListKeys")},
                                                  {QStringLiteral("capabilities"), QStringLiteral("GetCapabilities")}};
@@ -114,7 +117,7 @@ int main(int argc, char **argv)
     if (cancelAfter >= 0) {
         options[QStringLiteral("cancellation-id")] = QStringLiteral("acceptance");
     }
-    if (call == QLatin1String("create") && !recoverable) {
+    if (!recoverable) {
         options[QStringLiteral("recoverable")] = false;
     }
     if (replaceLost) {
@@ -122,6 +125,16 @@ int main(int argc, char **argv)
     }
     if (call == QLatin1String("create") || call == QLatin1String("get")) {
         message << key << reason << options;
+    } else if (call == QLatin1String("store")) {
+        const QByteArray secret = QByteArray::fromHex(reason.toLatin1());
+        int ends[2];
+        if (pipe2(ends, O_CLOEXEC) != 0 || write(ends[1], secret.constData(), secret.size()) != secret.size()) {
+            return 1;
+        }
+        close(ends[1]);
+        QDBusUnixFileDescriptor descriptor;
+        descriptor.giveFileDescriptor(ends[0]);
+        message << key << QVariant::fromValue(descriptor) << options;
     } else if (call == QLatin1String("delete")) {
         message << key << options;
     }

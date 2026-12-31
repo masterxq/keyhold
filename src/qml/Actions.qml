@@ -46,6 +46,8 @@ QtObject {
         case "org.kde.powerdevil.chargethresholdhelper.setthreshold":
         case "org.kde.powerdevil.chargethresholdhelper.setconservationmode":
             return words.i18nd("keyhold", "Change how far the battery is charged");
+        case "org.kde.plasma.networkmanagement.show-sim-pin":
+            return words.i18nd("keyhold", "Show the stored PIN of a SIM card");
         }
         return "";
     }

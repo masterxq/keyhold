@@ -1,0 +1,354 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""ModemManager with two SIM slots and cards that behave like real ones, on the system bus.
+
+A card has a number, a PIN with 3 attempts and a PUK with 10; it stays locked or unlocked while its phone is on, whatever
+happens to ModemManager. Like the real one, this replaces the objects of both slots when a card comes or goes, says sim-missing
+for an empty slot and has the lock sim-pin2 (not none) for a card that works.
+
+Control: a line with Python call syntax on /run/sim-modem.sock, for example insert(1, "8949000000000001111", pin="1234").
+"""
+import json
+import os
+import socket
+
+import dbus
+import dbus.mainloop.glib
+import dbus.service
+from gi.repository import GLib
+
+MM, ROOT = "org.freedesktop.ModemManager1", "/org/freedesktop/ModemManager1"
+PROPERTIES = "org.freedesktop.DBus.Properties"
+STATE = "/var/lib/sim-modem.json"  # the cards themselves: they forget no wrong attempt
+FAILED, LOCKED, DISABLED, ENABLED, REGISTERED = -1, 2, 3, 6, 8
+SIM_PIN, SIM_PIN2, SIM_PUK, SIM_PUK2 = 2, 3, 4, 5
+u, i, s, b, o = dbus.UInt32, dbus.Int32, dbus.String, dbus.Boolean, dbus.ObjectPath
+
+
+class Error(dbus.DBusException):
+    def __init__(self, name, text):
+        super().__init__(text)
+        self._dbus_error_name = MM + ".Error." + name
+
+
+class Object(dbus.service.Object):
+    def __init__(self, bus, path, properties):
+        super().__init__(bus, path)
+        self.path, self.properties = path, properties
+
+    @dbus.service.method(PROPERTIES, "s", "a{sv}")
+    def GetAll(self, interface):
+        return self.properties.get(interface, {})
+
+    @dbus.service.method(PROPERTIES, "ss", "v")
+    def Get(self, interface, name):
+        return self.properties[interface][name]
+
+    @dbus.service.signal(PROPERTIES, "sa{sv}as")
+    def PropertiesChanged(self, interface, changed, invalidated):
+        pass
+
+    @dbus.service.method("org.freedesktop.DBus.Introspectable", "", "s")
+    def Introspect(self):
+        return "<node>%s</node>" % "".join('<interface name="%s"/>' % n for n in (*self.properties, PROPERTIES))
+
+    def change(self, interface, **values):
+        self.properties[interface].update(values)
+        self.PropertiesChanged(interface, values, [])
+
+
+class Sim(Object):
+    def __init__(self, modem, path, card):
+        self.modem, self.card = modem, card
+        super().__init__(modem.manager.bus, path, {MM + ".Sim": {
+            "Active": b(True), "SimIdentifier": s(card["iccid"] if card["readable"] else ""), "Imsi": s(""), "Eid": s(""),
+            "OperatorIdentifier": s(""), "OperatorName": s("" if card["locked"] else card["operator"]),
+            "EmergencyNumbers": dbus.Array([], "s"), "PreferredNetworks": dbus.Array([], "(su)")}})
+
+    @dbus.service.method(MM + ".Sim", "s", "", async_callbacks=("ok", "error"))
+    def SendPin(self, pin, ok, error):
+        if self.modem.manager.lost:
+            self.modem.manager.lost -= 1
+            e = dbus.DBusException("no such object")
+            e._dbus_error_name = "org.freedesktop.DBus.Error.UnknownObject"
+            return error(e)
+        self.modem.manager.sent.append("pin")
+        self.modem.manager.later(lambda: self.try_pin(pin, ok, error))
+
+    @dbus.service.method(MM + ".Sim", "ss", "", async_callbacks=("ok", "error"))
+    def SendPuk(self, puk, pin, ok, error):
+        self.modem.manager.sent.append("puk")
+        self.modem.manager.later(lambda: self.try_puk(puk, pin, ok, error))
+
+    @dbus.service.method(MM + ".Sim", "ss", "", async_callbacks=("ok", "error"))
+    def ChangePin(self, old, new, ok, error):
+        def done():
+            self.card["pin"] = str(new)
+            ok()
+        self.try_pin(old, done, error)
+
+    @dbus.service.method(MM + ".Sim", "sb", "", async_callbacks=("ok", "error"))
+    def EnablePin(self, pin, enabled, ok, error):
+        def done():
+            self.card["enabled"] = bool(enabled)
+            self.modem.manager.publish()
+            ok()
+        self.try_pin(pin, done, error)
+
+    def try_pin(self, pin, ok, error):
+        card, manager = self.card, self.modem.manager
+        if manager.hang == "before-the-card":
+            return
+        if card["pins"] == 0:
+            return error(Error("MobileEquipment.SimPuk", "SIM PUK required"))
+        if pin != card["pin"]:
+            card["pins"] -= 1
+            manager.save()
+            self.modem.manager.publish()
+            return error(Error("MobileEquipment.IncorrectPassword" if card["pins"] else "MobileEquipment.SimPuk", "Incorrect password"))
+        card["pins"] = 3
+        self.unlocked()
+        if manager.hang != "after-the-card":
+            ok()
+        self.modem.manager.publish()
+
+    def try_puk(self, puk, pin, ok, error):
+        card = self.card
+        if puk != card["puk"]:
+            card["puks"] = max(0, card["puks"] - 1)
+            self.modem.manager.save()
+            self.modem.manager.publish()
+            return error(Error("MobileEquipment.IncorrectPassword", "Incorrect password"))
+        card.update(pin=str(pin), pins=3, puks=10)
+        self.unlocked()
+        ok()
+        self.modem.manager.publish()
+
+    def unlocked(self):
+        self.card["locked"] = False
+        self.modem.manager.save()
+        self.change(MM + ".Sim", OperatorName=s(self.card["operator"]))
+
+
+class Modem(Object):
+    def __init__(self, manager, slot, number, card):
+        self.manager, self.slot, self.card, self.calls = manager, slot, card, []
+        path = "%s/Modem/%d" % (ROOT, number)
+        self.sim = Sim(self, "%s/SIM/%d" % (ROOT, number), card) if card else None
+        port = "mock%d" % slot
+        super().__init__(manager.bus, path, {
+            MM + ".Modem": {
+                "Sim": o(self.sim.path if card else "/"), "SimSlots": dbus.Array([self.sim.path] if card else [], "o"),
+                "PrimarySimSlot": u(slot), "Bearers": dbus.Array([], "o"), "SupportedCapabilities": dbus.Array([u(4)], "u"),
+                "CurrentCapabilities": u(4), "MaxBearers": u(1), "MaxActiveBearers": u(1), "Manufacturer": s("Mock"),
+                "Model": s("Mock"), "Revision": s("1"), "HardwareRevision": s("1"), "DeviceIdentifier": s(port), "Device": s(port),
+                "Physdev": s(port), "Drivers": dbus.Array(["mock"], "s"), "Plugin": s("mock"), "PrimaryPort": s(port),
+                "Ports": dbus.Array([dbus.Struct((port, u(3)))], "(su)"), "EquipmentIdentifier": s(port),
+                "AccessTechnologies": u(0), "SignalQuality": dbus.Struct((u(0), False)), "OwnNumbers": dbus.Array([], "s"),
+                "PowerState": u(3), "SupportedModes": dbus.Array([dbus.Struct((u(14), u(8)))], "(uu)"),
+                "CurrentModes": dbus.Struct((u(14), u(8))), "SupportedBands": dbus.Array([], "u"),
+                "CurrentBands": dbus.Array([], "u"), "SupportedIpFamilies": u(3), **self.lock()},
+            MM + ".Modem.Modem3gpp": {
+                "Imei": s(""), "RegistrationState": u(0), "OperatorCode": s(""), "OperatorName": s(""),
+                "EnabledFacilityLocks": self.facilities(), "SubscriptionState": u(0), "EpsUeModeOperation": u(0),
+                "Pco": dbus.Array([], "(ubay)"), "InitialEpsBearer": o("/"), "InitialEpsBearerSettings": dbus.Dictionary({}, "sv")},
+            MM + ".Modem.Voice": {"Calls": dbus.Array([], "o"), "EmergencyOnly": b(False)},
+            MM + ".Modem.Messaging": {"Messages": dbus.Array([], "o"), "SupportedStorages": dbus.Array([], "u"), "DefaultStorage": u(0)},
+        })
+
+    def facilities(self):
+        return u(1 if self.card and self.card["enabled"] else 0)
+
+    def lock(self):
+        card = self.card
+        if not card:
+            return {"UnlockRequired": u(0), "UnlockRetries": dbus.Dictionary({}, "uu"), "State": i(FAILED), "StateFailedReason": u(2)}
+        lock = SIM_PIN2 if not card["locked"] else SIM_PIN if card["pins"] else SIM_PUK
+        return {"UnlockRequired": u(lock), "StateFailedReason": u(0), "State": i(LOCKED if card["locked"] else REGISTERED),
+                "UnlockRetries": dbus.Dictionary({u(SIM_PIN): u(card["pins"]), u(SIM_PUK): u(card["puks"]), u(SIM_PIN2): u(3),
+                                                  u(SIM_PUK2): u(10)}, "uu")}
+
+    def publish(self):
+        old, new = self.properties[MM + ".Modem"]["State"], self.lock()
+        self.change(MM + ".Modem", **new)
+        self.change(MM + ".Modem.Modem3gpp", EnabledFacilityLocks=self.facilities())
+        if old != new["State"]:
+            self.StateChanged(old, new["State"], u(0))
+
+    @dbus.service.signal(MM + ".Modem", "iiu")
+    def StateChanged(self, old, new, reason):
+        pass
+
+    @dbus.service.method(MM + ".Modem.Voice", "", "ao")
+    def ListCalls(self):
+        return dbus.Array([c.path for c in self.calls], "o")
+
+    @dbus.service.signal(MM + ".Modem.Voice", "o")
+    def CallAdded(self, path):
+        pass
+
+    @dbus.service.signal(MM + ".Modem.Voice", "o")
+    def CallDeleted(self, path):
+        pass
+
+    @dbus.service.method(MM + ".Modem.Messaging", "", "ao")
+    def List(self):
+        return dbus.Array([], "o")
+
+    def forget(self):
+        for x in (self.sim, *self.calls, self):
+            if x:
+                x.remove_from_connection()
+
+
+class Manager(Object):
+    def __init__(self, bus):
+        super().__init__(bus, ROOT, {MM: {"Version": s("1.24.2")}})
+        self.bus, self.number, self.sent, self.hang, self.delay, self.lost = bus, 0, [], None, 300, 0
+        self.cards, self.slots, self.modems = {}, {1: None, 2: None}, {}
+        if os.path.exists(STATE):
+            with open(STATE) as f:
+                self.cards, slots = json.load(f)
+            self.slots = {int(k): v for k, v in slots.items()}
+            for card in self.cards.values():
+                card["locked"] = card["enabled"]  # the phone was off
+        self.build()
+
+    def later(self, function, ms=None):
+        GLib.timeout_add(self.delay if ms is None else ms, lambda: function() and False)
+
+    def save(self):
+        with open(STATE, "w") as f:
+            json.dump([self.cards, self.slots], f)
+
+    @dbus.service.method("org.freedesktop.DBus.ObjectManager", "", "a{oa{sa{sv}}}")
+    def GetManagedObjects(self):
+        out = dbus.Dictionary({}, "oa{sa{sv}}")
+        for m in self.modems.values():
+            out[o(m.path)] = m.properties
+            if m.sim:
+                out[o(m.sim.path)] = m.sim.properties
+        return out
+
+    @dbus.service.signal("org.freedesktop.DBus.ObjectManager", "oa{sa{sv}}")
+    def InterfacesAdded(self, path, interfaces):
+        pass
+
+    @dbus.service.signal("org.freedesktop.DBus.ObjectManager", "oas")
+    def InterfacesRemoved(self, path, interfaces):
+        pass
+
+    @dbus.service.method(MM, "", "")
+    def ScanDevices(self):
+        pass
+
+    def clear(self):
+        for m in self.modems.values():
+            self.InterfacesRemoved(o(m.path), list(m.properties))
+            m.forget()
+        self.modems = {}
+
+    def build(self):
+        self.clear()
+        for slot, iccid in self.slots.items():
+            self.number += 1
+            m = self.modems[slot] = Modem(self, slot, self.number, self.cards.get(iccid))
+            self.InterfacesAdded(o(m.path), m.properties)
+        self.save()
+
+    # ---- control
+    def insert(self, slot, iccid, pin="1234", puk="12345678", operator="Testnetz", enabled=True, readable=True, again=2, pause=700):
+        """again: how often the objects are replaced after the first time, as the modem of the OnePlus 6 does."""
+        card = self.cards.setdefault(iccid, {"iccid": iccid, "pin": pin, "puk": puk, "pins": 3, "puks": 10, "operator": operator,
+                                             "enabled": enabled, "readable": readable})
+        card["locked"] = card["enabled"]
+        self.slots[slot] = iccid
+        self.replace(again, pause)
+
+    def pull(self, slot, again=2, pause=700):
+        self.slots[slot] = None
+        self.replace(again, pause)
+
+    def replace(self, again, pause):
+        self.build()
+        for n in range(1, again + 1):
+            self.later(self.clear, n * pause - pause // 3)
+            self.later(self.build, n * pause)
+
+    def restart(self, pause=1000):
+        """ModemManager alone: the cards stay as they are."""
+        self.clear()
+        self.later(self.build, pause)
+
+    def relock(self, slot):
+        """The modem restarted and the card wants its PIN again."""
+        self.cards[self.slots[slot]]["locked"] = True
+        self.restart()
+
+    def set(self, iccid, **values):
+        self.cards[iccid].update(values)
+        self.publish()
+        self.save()
+
+    def publish(self):
+        """What the card says now, by the objects that are there now: they may be others than when it was asked."""
+        for m in self.modems.values():
+            m.publish()
+
+    def unlock(self, slot):
+        self.modems[slot].sim.unlocked()
+        self.modems[slot].publish()
+
+    def behave(self, hang=None, delay=300, lost=0):
+        """lost: so many codes meet an object that is being replaced."""
+        self.hang, self.delay, self.lost = hang, delay, lost
+
+    def ring(self, slot):
+        m = self.modems[slot]
+        call = Object(self.bus, "%s/Call/%d" % (ROOT, slot), {MM + ".Call": {
+            "State": i(3), "StateReason": i(2), "Direction": i(1), "Number": s("0"), "Multiparty": b(False), "AudioPort": s(""),
+            "AudioFormat": dbus.Dictionary({}, "sv")}})
+        m.calls.append(call)
+        m.change(MM + ".Modem.Voice", Calls=dbus.Array([call.path], "o"))
+        m.CallAdded(o(call.path))
+
+    def hang_up(self, slot):
+        m = self.modems[slot]
+        call = m.calls.pop()
+        m.change(MM + ".Modem.Voice", Calls=dbus.Array([], "o"))
+        m.CallDeleted(o(call.path))
+        call.remove_from_connection()
+
+    def state(self):
+        return {"cards": self.cards, "slots": self.slots, "sent": self.sent}
+
+
+def main():
+    dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+    bus = dbus.SystemBus()
+    name = dbus.service.BusName(MM, bus, do_not_queue=True)
+    manager = Manager(bus)
+    path = "/run/sim-modem.sock"
+    if os.path.exists(path):
+        os.unlink(path)
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(path)
+    server.listen()
+
+    def command(*_):
+        connection, _ = server.accept()
+        with connection, connection.makefile("rw") as f:
+            try:
+                calls = {n: getattr(manager, n) for n in ("insert", "pull", "replace", "restart", "relock", "set", "unlock", "behave", "ring",
+                                                          "hang_up", "state")}
+                answer = eval(f.readline(), {"__builtins__": {}}, calls)
+            except Exception as e:
+                answer = {"error": repr(e)}
+            f.write(json.dumps(answer) + "\n")
+        return True
+    GLib.io_add_watch(server.fileno(), GLib.IO_IN, command)
+    GLib.MainLoop().run()
+    del name
+
+
+main()

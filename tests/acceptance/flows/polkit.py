@@ -25,18 +25,21 @@ X
 systemctl restart keyhold-finger.socket polkit"""
 
 
+def question(p):
+    """The prompt for a question of polkit, None if it is not there."""
+    for frame in p.frames():
+        if any(re.fullmatch("Details", n["name"]) for n in frame) \
+                and any("button" in n["role"] and p.words("cancel").search(n["name"]) for n in frame):
+            return frame
+    return None
+
+
 def phone(bench, sensor=True):
     p = bench.unlocked_phone()
     if sensor:
         p.root(SENSOR)
 
-    def prompt():
-        for frame in p.frames():
-            if any(re.fullmatch("Details", n["name"]) for n in frame) \
-                    and any("button" in n["role"] and p.words("cancel").search(n["name"]) for n in frame):
-                return frame
-        return None
-    p.prompt = prompt
+    p.prompt = lambda: question(p)
     # the shell notices that polkit is there again
     time.sleep(1)
     return p

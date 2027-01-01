@@ -22,6 +22,7 @@ messages, alarms, reminders. A change is valid from the next start of the phone.
 
 A service that is started over D-Bus and has a `SystemdService=` waits as well when it is listed; the caller has its answer after
 the unlock, or an error of the bus after two minutes. A program that D-Bus starts directly (`Exec=` alone) does not wait.
+So a service that starts programs this way has to wait itself, as the push service does.
 
 ## How it works
 

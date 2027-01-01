@@ -89,7 +89,7 @@ with tempfile.TemporaryDirectory() as folder:
         write(name + ".desktop")
     equal(held(), [], "an account that is not set up")
     write("accounts/%d" % os.getuid())
-    services = ["contactstore-session.service", "postlingd.service"]
+    services = ["contactstore-session.service", "kunifiedpush-distributor.service", "postlingd.service"]
     others = ["app-org.test.a\\x2db_c@autostart.service", "app-own\\x20app@autostart.service"]
     equal(held(), sorted(others + ["app-org.test.phone@autostart.service"] + services), "the list of the package")
     write("usr/50-device.conf", "# telephone\nStart=org.test.phone other\nWait=mail.service ../bad.service\n")

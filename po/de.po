@@ -73,8 +73,8 @@ msgstr "Die Sprache des Systems ändern"
 msgid "Change how far the battery is charged"
 msgstr "Ändern, wie weit der Akku geladen wird"
 
-msgid "Show the stored PIN of a SIM card"
-msgstr "Die gespeicherte PIN einer SIM-Karte anzeigen"
+msgid "Allow showing the stored SIM PIN"
+msgstr "Das Anzeigen der gespeicherten SIM-PIN erlauben"
 
 msgid "Run “%1” as the user %2"
 msgstr "„%1“ als Benutzer %2 ausführen"
